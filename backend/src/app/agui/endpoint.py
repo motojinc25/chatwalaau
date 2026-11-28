@@ -348,6 +348,10 @@ _STREAM_INTERRUPTED_MARKERS = (
     "peer closed connection",
     "incomplete chunked read",
 )
+# Exception type names of the same condition (UDR-0133 C1, UDR-0249 D6). ReadError is
+# raised by httpx and httpcore alike when the peer resets the connection mid-body;
+# ConnectionResetError is the OS-level form of the same reset.
+_STREAM_INTERRUPTED_TYPES = frozenset({"RemoteProtocolError", "IncompleteRead", "ReadError", "ConnectionResetError"})
 
 
 # Markers that identify an out-of-credits / quota-exhausted condition (as
@@ -441,8 +445,10 @@ def _is_stream_interrupted_error(exc: BaseException) -> bool:
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
         # httpx and httpcore both name it RemoteProtocolError; http.client calls
-        # the same condition IncompleteRead.
-        if type(cur).__name__ in {"RemoteProtocolError", "IncompleteRead"}:
+        # the same condition IncompleteRead. A connection RESET while the body is
+        # read is httpx / httpcore ReadError, which carries an empty message, so
+        # only its type names it (PRP-0268 v0.228.1, UDR-0249 D6).
+        if type(cur).__name__ in _STREAM_INTERRUPTED_TYPES:
             return True
         text = str(cur).lower()
         if any(marker in text for marker in _STREAM_INTERRUPTED_MARKERS):
