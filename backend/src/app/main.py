@@ -702,6 +702,13 @@ from app.mcp.router import register_mcp_management
 
 register_mcp_management(app, agent_registry=agent_registry)
 
+# WeDX MCP Bridge hub (CTR-0290, CTR-0291, PRP-0269, UDR-0250) -- discovery, pairing and
+# the bridge socket. Answers 404 / closes 1008 unless MCP_BRIDGE_ENABLED=true. Registered
+# here, before the SPA fallback, so /.well-known/wedx-mcp-bridge is not served index.html.
+from app.mcp.bridge.router import register_bridge
+
+register_bridge(app)
+
 # Skills Management API (CTR-0123, PRP-0087) -- runtime gating of the active Agent
 # Skills set. Receives the same registry so PUT can rebuild it atomically (CTR-0070).
 from app.skills.router import register_skills_management

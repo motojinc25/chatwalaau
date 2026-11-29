@@ -156,6 +156,12 @@ def register_mcp_management(app: FastAPI, *, agent_registry) -> None:
     def _inventory() -> dict:
         return {"servers": get_mcp_tool_inventory(), "config_path": get_mcp_config_path()}
 
+    # PRP-0269 (UDR-0250 D6): a paired PC that connects or disconnects refreshes only its
+    # bridge tools, then rebuilds the agents like a saved change does.
+    from app.mcp.bridge import presence
+
+    presence.install(_rebuild_agents, _clear_harness_cache)
+
     # ---------------------------------------------------------------- CTR-0121
 
     @router.get("/tools", dependencies=[Depends(verify_api_key)])

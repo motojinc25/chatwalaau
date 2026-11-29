@@ -34,10 +34,31 @@ _mcp_server_status: list[dict] = []  # status info for API endpoint
 # never interleave their module-state swaps (PRP-0090, UDR-0068 D3/D7). Constructed
 # without a running loop (binds lazily on Python 3.12) since this is import-time.
 _reload_lock = asyncio.Lock()
+# Tools entered on the current exit stack (PRP-0269: a bridge tool may be entered later).
+_entered: set[int] = set()
+
+
+def _is_bridge(tool: object) -> bool:
+    from app.mcp.bridge.tool import is_bridge_tool
+
+    return is_bridge_tool(tool)
+
+
+def _bridge_online(tool: object) -> bool:
+    """A bridge tool's PC is connected and announces its server (PRP-0269, UDR-0250 D6)."""
+    from app.mcp.bridge.hub import bridge_hub
+
+    device = getattr(tool, "bridge_device_id", "")
+    server = getattr(tool, "bridge_server_id", "")
+    return bridge_hub.is_online(device) and bridge_hub.announces(device, server)
 
 
 def get_mcp_tools() -> list:
     """Return the list of prepared MCP tool instances.
+
+    PRP-0269 (UDR-0250 D6): a bridge tool that is not connected is left out. MAF
+    connects every unconnected MCP tool at the start of a run and fails the run when
+    that fails, and a PC that is off is a normal state.
 
     Called by agent_factory.py to include MCP tools in Agent(tools=...).
     Returns tool instances created by prepare_mcp(). These are the same
@@ -45,7 +66,13 @@ def get_mcp_tools() -> list:
     so the Agent holds references to the live tools.
     Returns empty list if MCP is not configured.
     """
-    return list(_mcp_tools)
+    out = []
+    for i, tool in enumerate(_mcp_tools):
+        status = _mcp_server_status[i].get("status") if i < len(_mcp_server_status) else ""
+        if _is_bridge(tool) and status != "connected":
+            continue
+        out.append(tool)
+    return out
 
 
 def get_mcp_status() -> list[dict]:
@@ -320,8 +347,13 @@ async def activate_mcp() -> None:
         # Operators declare "load_prompts": false in mcp_servers.json for
         # servers that implement only tools (e.g. filesystem, GitHub),
         # and MAF's native flag skips the prompts/list probe entirely.
+        if _is_bridge(tool) and not _bridge_online(tool):
+            # PRP-0269: the PC is not connected yet; its presence change connects it later.
+            _mcp_server_status[i]["status"] = "offline"
+            continue
         try:
             await _mcp_exit_stack.enter_async_context(tool)
+            _entered.add(id(tool))
             started_count += 1
             _mcp_server_status[i]["status"] = "connected"
             logger.info("MCP server started: %s", _mcp_server_status[i]["name"])
@@ -393,9 +425,14 @@ async def reload_mcp() -> None:
 
         new_stack = AsyncExitStack()
         started = 0
+        _entered.clear()
         for i, tool in enumerate(new_tools):
+            if _is_bridge(tool) and not _bridge_online(tool):
+                new_status[i]["status"] = "offline"
+                continue
             try:
                 await new_stack.enter_async_context(tool)
+                _entered.add(id(tool))
                 new_status[i]["status"] = "connected"
                 started += 1
                 logger.info("MCP server reconnected: %s", new_status[i]["name"])
@@ -429,6 +466,44 @@ async def reload_mcp() -> None:
         logger.info("MCP reload complete: %d/%d server(s) connected", started, len(new_tools))
 
 
+async def refresh_bridge_device(device_id: str) -> bool:
+    """Connect or mark offline the bridge tools of one PC (PRP-0269, UDR-0250 D6).
+
+    Called after a presence change of the device. Stdio and HTTP servers are not
+    touched. Returns True when any tool's status changed (the caller then rebuilds
+    the agents, exactly as a saved MCP change does).
+    """
+    global _mcp_exit_stack
+
+    changed = False
+    async with _reload_lock:
+        for i, tool in enumerate(_mcp_tools):
+            if not _is_bridge(tool) or getattr(tool, "bridge_device_id", "") != device_id:
+                continue
+            if i >= len(_mcp_server_status):
+                continue
+            status = _mcp_server_status[i]
+            before = status.get("status")
+            if not _bridge_online(tool):
+                status["status"] = "offline"
+            else:
+                try:
+                    if id(tool) in _entered:
+                        await tool.connect(reset=True)
+                    else:
+                        if _mcp_exit_stack is None:
+                            _mcp_exit_stack = AsyncExitStack()
+                        await _mcp_exit_stack.enter_async_context(tool)
+                        _entered.add(id(tool))
+                    status["status"] = "connected"
+                    logger.info("MCP bridge server connected: %s", status.get("name"))
+                except Exception:
+                    status["status"] = "error"
+                    logger.warning("MCP bridge server '%s' could not connect", status.get("name"), exc_info=True)
+            changed = changed or status.get("status") != before
+    return changed
+
+
 async def shutdown_mcp() -> None:
     """Stop all MCP servers gracefully.
 
@@ -451,6 +526,7 @@ async def shutdown_mcp() -> None:
             logger.exception("Error during MCP server shutdown")
         finally:
             _mcp_exit_stack = None
+            _entered.clear()
             _mcp_tools.clear()
             _mcp_raw_tools.clear()
             _mcp_server_status.clear()

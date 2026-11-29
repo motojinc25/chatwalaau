@@ -806,6 +806,12 @@ class Settings(BaseSettings):
     # (loopback, no forwarding header) unless this .env gate is true.
     mcp_stdio_remote_edit: bool = False
 
+    # WeDX MCP Bridge hub (CTR-0293, PRP-0269, UDR-0250): paired PCs serve MCP tools over
+    # their own outbound socket. Off by default because it adds two pre-auth pairing
+    # endpoints (D2, D3). The device store holds SHA-256 digests only, never a token (D4).
+    mcp_bridge_enabled: bool = False
+    mcp_bridge_store_path: str = ".auth/bridge_devices.json"
+
     # MCP Apps (CTR-0066, PRP-0034)
     mcp_apps_sandbox_port: int = 8081
 

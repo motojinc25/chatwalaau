@@ -54,7 +54,7 @@ class MCPServerConfig:
     """Parsed MCP server configuration entry."""
 
     name: str
-    transport: str  # "stdio" or "http"
+    transport: str  # "stdio", "http" or "bridge" (PRP-0269)
     # stdio fields
     command: str = ""
     args: list[str] = field(default_factory=list)
@@ -62,6 +62,9 @@ class MCPServerConfig:
     # http fields
     url: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+    # bridge fields (PRP-0269, UDR-0250 D5): a paired PC's device id and its server id.
+    bridge_device: str = ""
+    bridge_server: str = ""
     # Optional MAF passthrough (PRP-0046). ``None`` means "use MAF default".
     load_tools: bool | None = None
     load_prompts: bool | None = None
@@ -69,6 +72,23 @@ class MCPServerConfig:
     # The saved selection (PRP-0242, UDR-0223 D6).
     disabled: bool = False
     disabled_tools: list[str] = field(default_factory=list)
+
+
+#: A bridge server id (the bridge project's spec section 5.1); a device id is ``dev_`` plus hex.
+BRIDGE_SERVER_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+BRIDGE_DEVICE_ID = re.compile(r"^dev_[A-Za-z0-9]{1,40}$")
+
+
+def parse_bridge_block(block: Any) -> tuple[str, str] | None:
+    """``{"device": "dev_...", "server": "id"}`` -> (device, server), or None when malformed (PRP-0269)."""
+    if not isinstance(block, dict):
+        return None
+    device, server = block.get("device"), block.get("server")
+    if not isinstance(device, str) or not BRIDGE_DEVICE_ID.match(device):
+        return None
+    if not isinstance(server, str) or not BRIDGE_SERVER_ID.match(server):
+        return None
+    return device, server
 
 
 def resolve_vars(value: str) -> str:
@@ -267,8 +287,22 @@ def parse_mcp_document(config: dict, *, resolve: bool = True, source: str = "MCP
                         **optional,
                     )
                 )
+            elif "bridge" in entry:
+                bridge = parse_bridge_block(entry["bridge"])
+                if bridge is None:
+                    logger.warning("MCP server '%s': 'bridge' needs a device and a server id; skipping", name)
+                    continue
+                servers.append(
+                    MCPServerConfig(
+                        name=name,
+                        transport="bridge",
+                        bridge_device=bridge[0],
+                        bridge_server=bridge[1],
+                        **optional,
+                    )
+                )
             else:
-                logger.warning("MCP server '%s': no 'command' or 'url' field, skipping", name)
+                logger.warning("MCP server '%s': no 'command', 'url' or 'bridge' field, skipping", name)
         except UnresolvedVariableError as exc:
             logger.warning(
                 "MCP server '%s' references undefined environment variable ${%s}; skipping it",

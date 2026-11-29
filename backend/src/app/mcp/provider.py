@@ -56,6 +56,17 @@ def create_mcp_tool(server: MCPServerConfig) -> MCPStdioTool | MCPStreamableHTTP
     """
     forwarded = _forwarded_kwargs(server)
 
+    if server.transport == "bridge":
+        # PRP-0269 (UDR-0250 D5): the transport is a WeDX MCP Bridge channel; nothing runs here.
+        from app.mcp.bridge.tool import BridgeMCPTool
+
+        logger.debug(
+            "BridgeMCPTool created: %s (device=%s, server=%s)", server.name, server.bridge_device, server.bridge_server
+        )
+        return BridgeMCPTool(
+            name=server.name, device_id=server.bridge_device, server_id=server.bridge_server, **forwarded
+        )
+
     if server.transport == "stdio":
         tool = MCPStdioTool(
             name=server.name,

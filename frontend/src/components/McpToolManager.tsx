@@ -1,5 +1,6 @@
-import { Loader2, Lock, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Laptop, Loader2, Lock, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { McpBridgePanel } from '@/components/McpBridgePanel'
 import { detailMessage, type McpServerConfigView, McpServerForm } from '@/components/McpServerForm'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -28,7 +29,17 @@ import { cn } from '@/lib/utils'
  * A server saved as disabled is not connected (status `disabled`); its toggle stays
  * usable so it can be turned back on, which reconnects it. A stdio server can be
  * added or edited only when the backend says this request may (`stdio_editable`).
+ *
+ * PRP-0269 (CTR-0122 v4, UDR-0250): a PC Bridge button in the header opens the panel that
+ * approves WeDX MCP Bridge pairing codes and lists the paired PCs. The bridge's
+ * verification link (`/?mcpBridge=pair`) opens the modal on that panel. A server of a PC
+ * that is offline shows status `offline` and comes back by itself.
  */
+
+// The bridge's verification link (`/?mcpBridge=pair`, CTR-0291). Read when the bundle loads:
+// the router's "/" -> "/chat" redirect drops the query before this component mounts.
+let pairLinkPending =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mcpBridge') === 'pair'
 
 interface McpTool {
   name: string
@@ -79,6 +90,7 @@ export function McpToolManager() {
   const [confirmMode, setConfirmMode] = useState<ConfirmMode>(null)
   const [config, setConfig] = useState<McpServerConfigView | null>(null)
   const [editor, setEditor] = useState<EditorState>(null)
+  const [bridgeOpen, setBridgeOpen] = useState(false)
 
   const dirty = servers.length > 0 && selectionKey(servers) !== baseline
 
@@ -132,13 +144,33 @@ export function McpToolManager() {
     setOpen(true)
     setConfirmMode(null)
     setEditor(null)
+    setBridgeOpen(false)
     void fetchInventory()
   }, [fetchInventory])
+
+  // The bridge's verification link (CTR-0291 verification_uri): open on the PC Bridge panel.
+  useEffect(() => {
+    if (!available || !pairLinkPending) return
+    pairLinkPending = false
+    const params = new URLSearchParams(window.location.search)
+    if (params.has('mcpBridge')) {
+      params.delete('mcpBridge')
+      const rest = params.toString()
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`,
+      )
+    }
+    openModal()
+    setBridgeOpen(true)
+  }, [available, openModal])
 
   const resetAndClose = useCallback(() => {
     setOpen(false)
     setConfirmMode(null)
     setEditor(null)
+    setBridgeOpen(false)
     setError(null)
   }, [])
 
@@ -302,15 +334,35 @@ export function McpToolManager() {
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-0 p-0">
           <DialogHeader className="border-b px-6 py-4">
-            <DialogTitle>MCP Servers</DialogTitle>
-            <DialogDescription>
-              Add, edit or remove MCP servers, and enable or disable servers and individual tools. Changes are saved to
-              the MCP config file; a disabled server is disconnected. Use Reload after editing the file by hand.
-            </DialogDescription>
+            <div className="flex items-start justify-between gap-4 pr-8">
+              <div>
+                <DialogTitle>MCP Servers</DialogTitle>
+                <DialogDescription>
+                  Add, edit or remove MCP servers, and enable or disable servers and individual tools. Changes are saved
+                  to the MCP config file; a disabled server is disconnected. Use Reload after editing the file by hand.
+                </DialogDescription>
+              </div>
+              <Button
+                variant={bridgeOpen ? 'secondary' : 'outline'}
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  setEditor(null)
+                  setBridgeOpen((v) => !v)
+                }}
+                disabled={saving}
+                data-testid="mcp-bridge-button">
+                <Laptop className="mr-1 h-3.5 w-3.5" /> PC Bridge
+              </Button>
+            </div>
           </DialogHeader>
 
           <div className="relative flex min-h-0 flex-1">
-            {loading ? (
+            {bridgeOpen ? (
+              <div className="min-w-0 flex-1 overflow-y-auto p-4">
+                <McpBridgePanel onBack={() => setBridgeOpen(false)} />
+              </div>
+            ) : loading ? (
               <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading...
               </div>
@@ -440,6 +492,11 @@ export function McpToolManager() {
                       {current.status === 'disabled' ? (
                         <p className="text-sm text-muted-foreground">
                           This server is disabled and not connected. Turn it on and Save to connect it.
+                        </p>
+                      ) : current.status === 'offline' ? (
+                        <p className="text-sm text-muted-foreground" data-testid="mcp-bridge-offline">
+                          The PC of this server is offline (or does not share the server). It connects by itself when
+                          WeDX MCP Bridge on that PC is online; until then chats run without it.
                         </p>
                       ) : !currentLoaded ? (
                         <p className="text-sm text-amber-600 dark:text-amber-500">

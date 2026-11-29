@@ -30,7 +30,7 @@ import shutil
 from typing import Any
 
 from app.core.config import settings
-from app.mcp.config import _strip_jsonc_comments, parse_mcp_document, referenced_vars
+from app.mcp.config import _strip_jsonc_comments, parse_bridge_block, parse_mcp_document, referenced_vars
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 LITERAL_MARKER: dict[str, bool] = {"literal": True}
 
 #: Fields the screen edits. Any other key in a stored entry survives a replace (D7).
-EDITABLE_KEYS = ("command", "args", "env", "url", "headers", "load_tools", "load_prompts", "request_timeout")
+EDITABLE_KEYS = ("command", "args", "env", "url", "headers", "bridge", "load_tools", "load_prompts", "request_timeout")
 #: The saved selection, written only by PUT /api/mcp/tools (D6).
 SELECTION_KEYS = ("disabled", "disabled_tools")
 
@@ -129,6 +129,8 @@ def transport_of(entry: Any) -> str:
             return "stdio"
         if "url" in entry:
             return "http"
+        if "bridge" in entry:
+            return "bridge"
     return ""
 
 
@@ -195,11 +197,21 @@ def clean_screen_entry(entry: Any, stored: dict[str, Any] | None = None) -> dict
     if not isinstance(entry, dict):
         raise McpConfigError(422, "invalid_entry", "the server entry must be an object")
     stored = stored or {}
-    has_command, has_url = bool(entry.get("command")), bool(entry.get("url"))
-    if has_command == has_url:
-        raise McpConfigError(422, "invalid_entry", "give either a command (stdio) or a url (HTTP)")
+    has_command, has_url, has_bridge = bool(entry.get("command")), bool(entry.get("url")), bool(entry.get("bridge"))
+    if has_command + has_url + has_bridge != 1:
+        raise McpConfigError(
+            422, "invalid_entry", "give exactly one of a command (stdio), a url (HTTP) or a bridge (a paired PC)"
+        )
     out: dict[str, Any] = {}
-    if has_command:
+    if has_bridge:
+        # PRP-0269 (UDR-0250 D5, D7): a paired PC's server; nothing runs on this host, no secret is involved.
+        bridge = parse_bridge_block(entry["bridge"])
+        if bridge is None:
+            raise McpConfigError(
+                422, "invalid_entry", "'bridge' needs 'device' (a paired PC's id) and 'server' (its server id)"
+            )
+        out["bridge"] = {"device": bridge[0], "server": bridge[1]}
+    elif has_command:
         command, args = entry["command"], entry.get("args") or []
         if not isinstance(command, str) or not command.strip():
             raise McpConfigError(422, "invalid_entry", "'command' must be a non-empty string")
