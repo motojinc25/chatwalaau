@@ -845,20 +845,6 @@ def check_citations(text: str, folder: str) -> list[dict[str, Any]]:
     return out
 
 
-def sample_citation(folder: str) -> str | None:
-    """``path:line`` of the folder's first Python symbol -- what a scripted Code seat cites (e2e)."""
-    try:
-        scope = _Folder(folder)
-    except CodeError:
-        return None
-    files, _ = walk(scope.root, max_files=500, rules=scope.rules)
-    for entry in files:
-        symbols = _symbols_of(scope.root, entry)
-        if symbols:
-            return f"{entry.rel}:{symbols[0].line}"
-    return None
-
-
 def _line_count(scope: _Folder, rel: str) -> int | None:
     if scope.check(rel, is_dir=False):
         return None

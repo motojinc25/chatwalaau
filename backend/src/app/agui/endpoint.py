@@ -79,7 +79,6 @@ from app.computer_use.glow import end_run as end_computer_use_run
 from app.computer_use.state import begin_run as begin_computer_use_run
 from app.core import provider_errors
 from app.core.config import settings
-from app.demo import is_demo_mode
 from app.image_gen.tools import current_thread_id as _image_gen_thread_id
 from app.providers.structured import soft_validate
 
@@ -1313,7 +1312,7 @@ async def _stream_with_reasoning(
             )
             _remember_harness_project(thread_id, _harness_project)
         except _HarnessAgentError as exc:
-            # Unknown id / blocking warnings / demo mode: a clean RUN_ERROR run.
+            # Unknown id / blocking warnings: a clean RUN_ERROR run.
             yield encoder.encode(RunStartedEvent(type=EventType.RUN_STARTED, run_id=run_id, thread_id=thread_id))
             yield encoder.encode(RunErrorEvent(type=EventType.RUN_ERROR, message=str(exc)))
             yield encoder.encode(RunFinishedEvent(type=EventType.RUN_FINISHED, run_id=run_id, thread_id=thread_id))
@@ -1550,10 +1549,8 @@ async def _stream_with_reasoning(
         # (an image OFFERING must exist AND the capability must not be withheld).
         #
         # Resolved to OFF, never to an error (UDR-0058 D2's posture): a withheld
-        # capability is a deployment fact, not a request defect. DEMO_MODE resolves no
-        # structured shape at all (UDR-0045 D7/D10) and its marker is already
-        # suppressed downstream, so it is not probed here.
-        if structured_active and not is_demo_mode():
+        # capability is a deployment fact, not a request defect.
+        if structured_active:
             try:
                 supported = bool(providers.structured_output_support(effective_model).get("supported", True))
             except Exception:
@@ -1771,10 +1768,8 @@ async def _stream_with_reasoning(
                     )
         # Structured output marker (PRP-0082, CTR-0009 v14, UDR-0058 D5). Tell the
         # SPA early that this turn is structured so it renders the answer as a JSON
-        # code block. DEMO_MODE resolves no structured shape (DemoChatClient is
-        # selected before provider dispatch, UDR-0045 D7 / D10), so the marker is not
-        # emitted there. Additive CUSTOM event; no new SSE event TYPE.
-        if structured_active and not is_demo_mode():
+        # code block. Additive CUSTOM event; no new SSE event TYPE.
+        if structured_active:
             so_support = providers.structured_output_support(effective_model)
             yield encoder.encode(
                 CustomEvent(
@@ -2260,7 +2255,7 @@ async def _stream_with_reasoning(
                         # (UDR-0166 D13). The effort keeps its back-compat field
                         # name `reasoning`; effort is the only advertised option
                         # now, so no extra key appears. Emitted for every provider
-                        # (incl. demo) so the SPA can label and persist it next to
+                        # so the SPA can label and persist it next to
                         # the model name. None = the model advertises no effort
                         # axis (a `family: bare` offering, UDR-0166 D3, or a harness
                         # run, whose effort the CTR-0192 policy summary reports);
@@ -2272,8 +2267,8 @@ async def _stream_with_reasoning(
                         # D4/D9). Soft, non-blocking: parse the accumulated answer and
                         # surface a status; never reject / regenerate. Persisted by the
                         # SPA inside the usage object so the structured flag survives
-                        # reload. Skipped in DEMO_MODE (no structured resolution).
-                        if structured_active and not is_demo_mode():
+                        # reload.
+                        if structured_active:
                             usage_value["structured"] = True
                             usage_value["output_status"] = soft_validate("".join(assistant_text_parts))
                         # Provider-agnostic prompt-cache metrics (PRP-0080,
@@ -2747,7 +2742,7 @@ def _stream_lane(request_body: AGUIRequest) -> str:
         return "workflow"
     if state.get("harness_id"):
         return "harness"
-    return "demo" if is_demo_mode() else "prompt"
+    return "prompt"
 
 
 async def _log_dropped_stream(

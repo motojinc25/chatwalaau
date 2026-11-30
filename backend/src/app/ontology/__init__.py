@@ -10,7 +10,7 @@ runtime/instance data is out of scope):
   tolerant self-healing reader, backup-then-atomic-replace writes, and a
   READ-ONLY pyoxigraph query executor.
 - ``nl``: the schema-aware NL -> SPARQL conversion through the registry
-  chokepoint (CTR-0102; DEMO_MODE honored).
+  chokepoint (CTR-0102).
 - ``router``: the CTR-0171 REST management API (inert 404 unless
   ONTOLOGY_ENABLED; mutations and query POSTs consume CTR-0083).
 - ``tool``: the CTR-0172 session-common ``ontology_query`` agent tool

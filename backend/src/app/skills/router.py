@@ -35,8 +35,7 @@ PRP-0165 adds two things to this router.
    screen behaves exactly as it did before.
 2. The catalog and install endpoints (CTR-0205) live here too, because they end in
    the same place a selection apply does: a registry rebuild plus a harness cache
-   clear. Their WRITE half is refused in demo mode and when SKILL_INSTALL_ENABLED
-   is off; the read half stays available so the screen is never blank.
+   clear. Their WRITE half is refused when SKILL_INSTALL_ENABLED is off; the read half stays available so the screen is never blank.
 
 PRP-0266 (UDR-0247) changes who may write and what can be written:
 
@@ -310,8 +309,7 @@ def register_skills_management(app: FastAPI, *, agent_registry) -> None:
     async def get_catalog() -> dict:
         """Return the catalog snapshot merged with the install ledger and disk state.
 
-        Readable even when the write side is off (demo mode, SKILL_INSTALL_ENABLED
-        false) so the screen shows what IS installed instead of nothing; the
+        Readable even when the write side is off (SKILL_INSTALL_ENABLED false) so the screen shows what IS installed instead of nothing; the
         ``available`` flag tells the UI to disable every install control.
         """
         return await asyncio.to_thread(catalog_mod.build_view)

@@ -89,7 +89,6 @@ class Settings(BaseSettings):
     # (one startup warning enumerates them). When the file is ABSENT (the
     # default, since the file is not shipped) the legacy namespaces apply
     # byte-for-byte. Set to empty to force the legacy lane even if a file exists.
-    # DEMO_MODE always uses the legacy lane (the catalog is never consulted).
     # Secrets are never written in the file -- an offering references an env var
     # by NAME (api_key_env) or uses the shared Entra ID lanes (UDR-0087 D4).
     model_offerings_file: str = "model_offerings.jsonc"
@@ -177,7 +176,7 @@ class Settings(BaseSettings):
     # there on a timer, and chat export/import re-identifies what lives there -- a
     # billing record must survive all three. Retention is INDEFINITE and deliberately
     # not configurable (UDR-0136 D10): a retention knob's only function would be to
-    # lose money history. DEMO_MODE writes nothing (UDR-0136 D7).
+    # lose money history.
     usage_dir: str = ".usage"
 
     # Auto Session Title (CTR-0109, CTR-0006, PRP-0077 / UDR-0053). SESSION_TITLE_MODE
@@ -228,7 +227,7 @@ class Settings(BaseSettings):
     # behavior. PRP-0137 / UDR-0121 D4 changed the default false -> TRUE. It is
     # accepted because the pass is bounded on axes that did not exist when
     # UDR-0051 made it opt-in: the second gate above, the every-N-turns throttle
-    # below, the temp_ / DEMO_MODE exclusions, and an operator-chosen extraction
+    # below, the temp_ exclusion, and an operator-chosen extraction
     # model. It remains PRIVACY-RELEVANT -- it writes durable facts about the user
     # to .agent/USER.md -- so the default change is announced as a behavioural
     # change, never folded into a list of improvements (D4). The extraction model is the catalog
@@ -236,7 +235,7 @@ class Settings(BaseSettings):
     # USER_MEMORY_EXTRACTION_MODEL env var no longer applies. The pass runs at most
     # once every USER_MEMORY_EXTRACTION_EVERY_N_TURNS new user turns (default 4;
     # clamped to >= 1 at use time) -- below the threshold the task is a cheap
-    # no-op (no LLM call). temp_ chats and DEMO_MODE never extract.
+    # no-op (no LLM call). temp_ chats never extract.
     user_memory_extraction: bool = True
     user_memory_extraction_every_n_turns: int = 4
 
@@ -501,9 +500,8 @@ class Settings(BaseSettings):
     # `residual_env_keys()` names any leftover .env spelling at startup.
     #
     # Two of them are here by a CONDITION rather than by the plain UDR-0120 D1
-    # rule. `skill_install_enabled` is a gate, admitted because demo mode refuses
-    # installation regardless of it (UDR-0144 D4, DEMO_MODE stays in .env) and
-    # every write to the store is itself CTR-0083 gated.
+    # rule. `skill_install_enabled` is a gate, admitted because every write to the
+    # store is itself CTR-0083 gated.
     # `skill_source_github_token` is a secret, admitted only because its
     # descriptor carries `secret=True`, so CTR-0199 masks it in both directions.
     #
@@ -882,27 +880,6 @@ class Settings(BaseSettings):
     auth_session_persist: bool = True
     auth_session_store_path: str = ".auth/session_tokens.json"
 
-    # Demo Mode for Cloud Deployment (CTR-0006 v22, PRP-0066, UDR-0041)
-    # When truthy every metered external provider (chat / STT / TTS /
-    # image generation / RAG embedder) routes to an in-process
-    # deterministic dummy implementation. Default false preserves
-    # v0.62.0 byte-for-byte. Single toggle (UDR-0041 D1); per-provider
-    # opt-ins are forbidden.
-    demo_mode: bool = False
-
-    # Demo model list (CTR-0006 v22, PRP-0066). Only consumed when
-    # demo_mode is true; populates AgentRegistry so the model selector
-    # UI is non-trivially exercised. Comma-separated. Empty falls back
-    # to a single "chatwalaau-demo" entry.
-    demo_models: str = "gpt-5.6,claude-opus-5"
-
-    # Demo per-token streaming delay in milliseconds (CTR-0006 v22,
-    # PRP-0066). Used by DemoChatClient to pace ChatResponseUpdate
-    # emission so the streaming UI (token-by-token render,
-    # ScrollToBottom suspend, abort button) is exercised. Clamped to
-    # [0, 500] at use time.
-    demo_latency_ms: int = 40
-
     # ---- Conversation Compaction (CTR-0006 v24, PRP-0163, UDR-0141) ----
     # Resolved by app.agent.compaction.resolve_compaction_strategy() on every
     # AgentRegistry build -- construction AND rebuild (UDR-0140 D2) -- and
@@ -961,25 +938,12 @@ class Settings(BaseSettings):
     # default selection, and per-model context windows now come from the Model
     # Offering Catalog through the app.providers module and app.models_catalog.
 
-    # ---- Demo Mode helpers (CTR-0006 v22, PRP-0066, UDR-0041) ----
-
-    @property
-    def demo_model_list(self) -> list[str]:
-        """Parse DEMO_MODELS into an ordered list of deployment names."""
-        parsed = [m.strip() for m in self.demo_models.split(",") if m.strip()]
-        return parsed or ["chatwalaau-demo"]
-
-    @property
-    def demo_latency_ms_clamped(self) -> int:
-        """DEMO_LATENCY_MS clamped to the documented [0, 500] range."""
-        return max(0, min(500, self.demo_latency_ms))
-
     # ---- Validators ----
     # PRP-0113 / UDR-0094: the model-routing validators (_validate_models /
     # _validate_anthropic / _validate_foundry) were REMOVED with the legacy
     # env-namespace lane. Model routing is validated by the Model Offering
     # Catalog loader (app.models_catalog.parse_catalog: >=1 chat offering, unique
-    # ids, known provider, per-offering hosting) at load, and a non-demo runtime
+    # ids, known provider, per-offering hosting) at load, and a runtime
     # with no chat offering fail-fasts at agent build (app.agui.agent_registry).
 
     @model_validator(mode="after")

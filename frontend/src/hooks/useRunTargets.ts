@@ -89,7 +89,7 @@ export function runTargetSelectability(
   if (entry.error) return { selectable: false, reason: entry.error }
   if (entry.warnings?.length) return { selectable: false, reason: `Resolve its warnings first: ${entry.warnings[0]}` }
   if (kind === 'harness' && entry.runnable === false) {
-    return { selectable: false, reason: 'This harness agent is not runnable (demo mode).' }
+    return { selectable: false, reason: 'This harness agent is not runnable.' }
   }
   return { selectable: true }
 }

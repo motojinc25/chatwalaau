@@ -13,7 +13,7 @@ Three parts, each with one job:
     model call of the node's tool loop -- verified against the production client layer
     order (``FunctionInvocationLayer`` outside ``ChatMiddlewareLayer``) in PRP-0170 V1.
     Its agent middleware brackets one ``agent.run()`` and, when a client has no chat
-    middleware layer (``DemoChatClient``), falls back to the run's aggregated total with
+    middleware layer, falls back to the run's aggregated total with
     ``model_calls`` left absent (UDR-0152 D4). It never writes to the ledger.
 
 ``WorkflowUsageCollector``

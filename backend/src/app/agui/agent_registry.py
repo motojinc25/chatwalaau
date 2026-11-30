@@ -1,4 +1,4 @@
-"""Multi-Model + Multi-Provider Agent Registry (CTR-0070, PRP-0035, PRP-0066, PRP-0069).
+"""Multi-Model + Multi-Provider Agent Registry (CTR-0070, PRP-0035, PRP-0069).
 
 Maintains one Agent instance per configured model. The model list spans
 providers (Azure OpenAI + Anthropic) via ``app.providers.resolve_models()``
@@ -6,11 +6,6 @@ providers (Azure OpenAI + Anthropic) via ``app.providers.resolve_models()``
 context_providers; the underlying ChatClient, the per-model generation /
 reasoning ``default_options``, and the provider-supplied web search tool differ
 per model (CTR-0102).
-
-When DEMO_MODE=true (PRP-0066, UDR-0041), the underlying client is replaced by
-DemoChatClient and the model list is taken from DEMO_MODELS. Demo behavior is
-preserved byte-for-byte (UDR-0045 D7, reaffirmed by UDR-0167 D15): provider dispatch
-is bypassed and demo agents keep the OpenAI hosted web search tool + instruction.
 
 PRP-0185 / UDR-0167: the shared tool surface is assembled ONCE by the factory and
 SUBSET per model here, because a catalog capability is a property of one deployment
@@ -27,14 +22,13 @@ from typing import TYPE_CHECKING, Any
 from agent_framework import Agent
 
 from app import providers
-from app.agent.capability_guidance import ToolGuidance, render_capability_guidance
 from app.agent.declarative import active_spec
 from app.agent.declarative.knowledge import allows_web_search
 from app.agent.identity import build_capability_block, load_identity
 from app.agent.model_capabilities import subset_for_model
-from app.demo import is_demo_mode, resolve_demo_models
 
 if TYPE_CHECKING:
+    from app.agent.capability_guidance import ToolGuidance
     from app.agent.declarative.spec import DeclarativeAgentSpec
 
 logger = logging.getLogger(__name__)
@@ -53,17 +47,12 @@ WEB_SEARCH_INSTRUCTION = (
 
 
 def _build_chat_client(model: str) -> Any:
-    """Return a ChatClient for the model -- demo, or via provider dispatch.
+    """Return a ChatClient for the model via provider dispatch.
 
-    DEMO_MODE short-circuits to DemoChatClient before provider dispatch
-    (UDR-0045 D7). Otherwise the owning provider (azure-openai / anthropic)
-    constructs the MAF ChatClient (CTR-0102). The MAF ``ChatClient`` Protocol
-    is the seam; no new abstraction is introduced (UDR-0045 D1).
+    The owning provider (azure-openai / anthropic) constructs the MAF ChatClient
+    (CTR-0102). The MAF ``ChatClient`` Protocol is the seam; no new abstraction is
+    introduced (UDR-0045 D1).
     """
-    if is_demo_mode():
-        from app.demo.chat_client import DemoChatClient
-
-        return DemoChatClient(model=model)
     return providers.build_chat_client(model)
 
 
@@ -102,34 +91,9 @@ class AgentRegistry:
         self._rebuild_lock = asyncio.Lock()
         self._install(self._build(tools, context_providers, guidance))
 
-        logger.info(
-            "AgentRegistry initialized: %d model(s), default=%s, demo=%s",
-            len(self._agents),
-            self._default_model,
-            is_demo_mode(),
-        )
+        logger.info("AgentRegistry initialized: %d model(s), default=%s", len(self._agents), self._default_model)
 
     # ---- build / install (PRP-0086, UDR-0064 D2/D5) ----
-
-    def _build(
-        self,
-        tools: list[Any],
-        context_providers: list[Any],
-        guidance: list[ToolGuidance],
-    ) -> tuple[dict[str, Agent], dict[str, str], list[str], str]:
-        """Build a FRESH per-model agent map + capability map (pure; no self mutation).
-
-        Returns ``(agents, capability_instructions, configured_models,
-        default_model)`` so ``__init__`` and ``rebuild()`` can adopt the result
-        with a single atomic swap (UDR-0064 D5).
-
-        ``guidance`` arrives UNRENDERED (PRP-0185, UDR-0167 D7): the live build
-        renders it per model, after ``subset_for_model()`` has removed whatever that
-        model's offering withholds.
-        """
-        if is_demo_mode():
-            return self._build_demo_agents(tools, context_providers, guidance)
-        return self._build_live_agents(tools, context_providers, guidance)
 
     def _install(
         self,
@@ -194,73 +158,21 @@ class AgentRegistry:
                 self._middleware = previous_middleware
                 self._compaction_strategy = previous_strategy
                 raise
-            logger.info(
-                "AgentRegistry rebuilt: %d model(s), default=%s, demo=%s",
-                len(built[0]),
-                built[3],
-                is_demo_mode(),
-            )
+            logger.info("AgentRegistry rebuilt: %d model(s), default=%s", len(built[0]), built[3])
 
-    def _build_demo_agents(
+    def _build(
         self,
         tools: list[Any],
         context_providers: list[Any],
         guidance: list[ToolGuidance],
     ) -> tuple[dict[str, Agent], dict[str, str], list[str], str]:
-        """Build demo agents (DemoChatClient), preserving pre-PRP-0069 behavior.
+        """Build a FRESH per-model agent map + capability map (pure; no self mutation).
 
-        UDR-0045 D7: demo agents keep the OpenAI hosted web search tool + the
-        web search instruction exactly as before, and carry no per-provider
-        reasoning options.
-        """
-        # The active declarative agent (CTR-0142, UDR-0072) may override the
-        # persona (Identity slot #1). DEMO_MODE keeps the fixed demo model set and
-        # carries no provider options, so model_filter / model_options are not
-        # applied here (UDR-0072 D4); the CORE spec is a no-op (D13).
-        spec = active_spec()
-        models = resolve_demo_models()
-        configured = list(models)
-        default = models[0]
-        agents: dict[str, Agent] = {}
-        caps: dict[str, str] = {}
-
-        # DEMO_MODE keeps its own lane (PRP-0185, UDR-0167 D15). Demo models carry no
-        # catalog offering, so every capability already resolves to ENABLED and routing
-        # this through subset_for_model() would change which client factory resolves the
-        # tool for no behavioural gain. The guidance is rendered here instead, which is
-        # the only thing the new return type requires.
-        # A knowledge-scoped spec gets no web search unless it asks (PRP-0256, UDR-0237 D4).
-        if allows_web_search(spec):
-            demo_tools = [providers.openai_web_search_tool(), *tools]
-            demo_caps = render_capability_guidance(guidance) + WEB_SEARCH_INSTRUCTION
-        else:
-            demo_tools = list(tools)
-            demo_caps = render_capability_guidance(guidance)
-
-        for model in models:
-            caps[model] = demo_caps
-            client = _build_chat_client(model)
-            agent = Agent(
-                name=f"ChatWalaau-Agent-{model}",
-                instructions=self._bake_instructions(demo_caps, spec),
-                client=client,
-                tools=demo_tools,
-                context_providers=context_providers,
-                default_options=None,
-                compaction_strategy=self._compaction_strategy,
-                middleware=self._middleware or None,
-            )
-            agents[model] = agent
-            logger.info("Agent created for model: %s (demo=True)", model)
-        return agents, caps, configured, default
-
-    def _build_live_agents(
-        self,
-        tools: list[Any],
-        context_providers: list[Any],
-        guidance: list[ToolGuidance],
-    ) -> tuple[dict[str, Agent], dict[str, str], list[str], str]:
-        """Build live agents via provider dispatch (PRP-0069, UDR-0045).
+        Returns ``(agents, capability_instructions, configured_models,
+        default_model)`` so ``__init__`` and ``rebuild()`` can adopt the result
+        with a single atomic swap (UDR-0064 D5). ``guidance`` arrives UNRENDERED
+        (PRP-0185, UDR-0167 D7) and is rendered per model, after
+        ``subset_for_model()`` has removed whatever that model's offering withholds.
 
         Per model: the owning provider builds the ChatClient, the per-model
         ``default_options`` (OpenAI ``reasoning.effort`` vs Anthropic
@@ -278,7 +190,7 @@ class AgentRegistry:
         spec = active_spec()
         resolved = providers.resolve_models()
         configured = [model for model, _ in resolved]
-        # Catalog-only routing (PRP-0113, UDR-0094 D1): a non-demo deployment with no
+        # Catalog-only routing (PRP-0113, UDR-0094 D1): a deployment with no
         # chat offering boots with an EMPTY registry and a WARNING rather than crashing.
         # The server MUST stay up so the in-app Model Settings screen (which the server
         # itself serves) stays reachable to author a catalog -- a startup crash would be
@@ -291,7 +203,7 @@ class AgentRegistry:
                 "Model Offering Catalog (model_offerings.jsonc). The server is running, but "
                 "CHAT IS UNAVAILABLE until you author at least one 'chat' offering with "
                 "`chatwalaau models add` or the in-app Model Settings screen (applies without "
-                "a restart). (DEMO_MODE=true runs without a catalog.)"
+                "a restart)."
             )
             return {}, {}, [], ""
         # UDR-0093 D2: the default is asked for EXPLICITLY, never inferred from
@@ -374,7 +286,7 @@ class AgentRegistry:
                 "No chat model is configured. Model routing comes exclusively from the "
                 "Model Offering Catalog (model_offerings.jsonc). Author at least one 'chat' "
                 "offering with `chatwalaau models add` or the in-app Model Settings screen "
-                "(applies without a restart). (DEMO_MODE=true runs without a catalog.)"
+                "(applies without a restart)."
             )
         name = model or self._default_model
         agent = self._agents.get(name)
@@ -446,7 +358,7 @@ class AgentRegistry:
 
     @property
     def available_models(self) -> list[str]:
-        """Return ordered list of configured model names (demo or live)."""
+        """Return ordered list of configured model names."""
         return list(self._configured_models)
 
     @property

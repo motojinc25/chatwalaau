@@ -2,8 +2,8 @@
 
 ONE non-streaming completion built through the registry chokepoint
 (``app.agui.agent_registry._build_chat_client``, CTR-0102) -- the Auto Session
-Title / User Memory Extraction precedent -- so provider dispatch, prompt caching,
-and DEMO_MODE are honored by construction.
+Title / User Memory Extraction precedent -- so provider dispatch and prompt caching
+are honored by construction.
 
 The conversion prompt is SCHEMA-AWARE: the target ontology's prefixes, classes,
 datatype properties, and object properties (with direction + cardinality) are

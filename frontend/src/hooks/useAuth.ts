@@ -26,8 +26,6 @@ export interface AuthState {
   mode: AuthMode | null
   authenticated: boolean
   username: string | null
-  /** PRP-0066 / CTR-0094 v3: backend DEMO_MODE flag. SPA renders a "DEMO" badge when true. */
-  demoMode: boolean
   /** PRP-0068 / CTR-0094 v5: running backend app version. null when the backend omits it. */
   version: string | null
   loading: boolean
@@ -62,8 +60,6 @@ interface StatusPayload {
   mode: AuthMode
   authenticated: boolean
   username: string | null
-  /** Optional in older backend builds; defaults to false (PRP-0066, CTR-0094 v3). */
-  demo_mode?: boolean
   /** Optional in older backend builds; null when absent (PRP-0068, CTR-0094 v5). */
   version?: string
 }
@@ -87,7 +83,6 @@ export function useAuth(): AuthState & AuthActions {
     mode: null,
     authenticated: false,
     username: null,
-    demoMode: false,
     version: null,
     loading: true,
     hasEverAuthenticated: false,
@@ -127,7 +122,6 @@ export function useAuth(): AuthState & AuthActions {
       // /api/auth/status omits the username when the session is gone. Retain the
       // last known one so ReauthDialog can prefill it (PRP-0110).
       username: payload.authenticated ? payload.username : (payload.username ?? prev.username),
-      demoMode: payload.demo_mode === true,
       version: payload.version && payload.version.length > 0 ? payload.version : null,
       loading: false,
       // Latch (UDR-0088 D2) and clear the dialog once the session is live again.
@@ -169,7 +163,6 @@ export function useAuth(): AuthState & AuthActions {
       mode: 'login-required',
       authenticated: false,
       username: null,
-      demoMode: prev.demoMode,
       version: prev.version,
       loading: false,
       // An explicit sign-out returns the SPA to a boot-like state, so AuthGuard

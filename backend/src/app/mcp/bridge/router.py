@@ -3,7 +3,7 @@
 Off unless ``MCP_BRIDGE_ENABLED=true``: discovery and every bridge endpoint answer
 404 and the socket closes with 1008. The device-code and token endpoints are the
 only pre-auth bridge endpoints (endpoint-level exemptions, like ``/api/auth/login``);
-the administrator endpoints use ``verify_key_admin`` and refuse demo mode. A device
+the administrator endpoints use ``verify_key_admin``. A device
 token reaches only the socket; it is never an API key.
 """
 
@@ -34,13 +34,6 @@ def _enabled() -> bool:
 def _require_enabled() -> None:
     if not _enabled():
         raise HTTPException(status_code=404, detail={"error": "mcp_bridge_disabled"})
-
-
-def _refuse_demo() -> None:
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        raise HTTPException(status_code=403, detail={"error": "demo_mode"})
 
 
 class DeviceCodeRequest(BaseModel):
@@ -133,7 +126,6 @@ def register_bridge(app: FastAPI) -> None:
     @router.post("/approve", dependencies=[Depends(verify_key_admin)])
     async def approve(body: ApproveRequest) -> dict[str, Any]:
         _require_enabled()
-        _refuse_demo()
 
         def grant(pending) -> dict[str, Any]:
             name = body.name.strip() or pending.client.get("client_name") or "PC"
@@ -148,14 +140,12 @@ def register_bridge(app: FastAPI) -> None:
     @router.post("/deny", dependencies=[Depends(verify_key_admin)])
     async def deny(body: DenyRequest) -> dict[str, Any]:
         _require_enabled()
-        _refuse_demo()
         if not pairings.deny(body.user_code):
             raise HTTPException(status_code=404, detail={"error": "code_not_found"})
         return devices_view()
 
     @router.delete("/devices/{device_id}", dependencies=[Depends(verify_key_admin)])
     async def revoke(device_id: str) -> dict[str, Any]:
-        _refuse_demo()
         if not get_device_store().remove(device_id):
             raise HTTPException(status_code=404, detail={"error": "device_not_found"})
         await bridge_hub.disconnect(device_id, p.CLOSE_UNAUTHORIZED)

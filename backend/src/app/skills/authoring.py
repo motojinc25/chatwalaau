@@ -16,7 +16,7 @@ Three rules shape this module.
   letters, digits and hyphens, at most 64), ``description`` is not empty, and the
   name is unique across groups (UDR-0146's 409).
 
-Every write re-checks ``install_available()`` (demo mode, ``skill_install_enabled``)
+Every write re-checks ``install_available()`` (``skill_install_enabled``)
 and is reached only through ``verify_key_admin`` routes.
 """
 

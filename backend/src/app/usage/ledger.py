@@ -53,7 +53,6 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
-from app.demo import is_demo_mode
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -239,15 +238,8 @@ def _append_line(path: Path, line: str) -> None:
 
 
 def append_record(record: dict[str, Any] | None) -> None:
-    """Append one record. Best-effort: this MUST NOT fail a turn (UDR-0136 D6).
-
-    DEMO_MODE writes nothing (UDR-0136 D7): DemoChatClient's counts are synthetic
-    (``chars // 4``), so recording them would corrupt real statistics with
-    fabricated numbers rather than merely adding noise.
-    """
+    """Append one record. Best-effort: this MUST NOT fail a turn (UDR-0136 D6)."""
     if record is None:
-        return
-    if is_demo_mode():
         return
     try:
         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"

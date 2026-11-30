@@ -69,10 +69,6 @@ def availability() -> tuple[bool, str | None]:
     Live exists exactly when the Model Offering Catalog registers a `live` offering
     (step 2): there is no environment gate and no deployment setting.
     """
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        return False, "demo_mode"
     target = live_target()
     if target is None or not target.deployment.strip() or not _endpoint(target):
         return False, "not_configured"

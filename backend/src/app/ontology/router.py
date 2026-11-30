@@ -52,13 +52,6 @@ the mutations and the query POSTs are gated per invariant 7, the GETs follow
 the read convention. The whole surface returns 404 unless ONTOLOGY_ENABLED so
 the SPA can gate its launcher icon by probing the catalog (UDR-0084 D12).
 
-Under DEMO_MODE the twelve WRITE endpoints (POST/PATCH/DELETE /catalog, PUT /catalog/order, POST /import,
-PUT /{id}, POST /{id}/statements, POST /{id}/history/{version}/restore, POST
-/trash/{id}/restore, PUT /import-map, PUT/DELETE /{id}/table/mappings/{name}) refuse with 409
-``demo_mode`` and the manager renders read-only
-(PRP-0139 / UDR-0122). Reads -- including the SPARQL query lanes, which cannot
-mutate -- are deliberately untouched.
-
 The frontend never parses RDF: GET/PUT carry the CTR-0169 v2 statement-complete
 projection and this module delegates the codec to ``app.ontology.vocabulary``
 (UDR-0084 D6, UDR-0180 D2). Import is validate-then-commit (full pyoxigraph parse +
@@ -121,25 +114,6 @@ class _ImportRejected(ValueError):
 def _require_enabled() -> None:
     if not settings.ontology_enabled:
         raise HTTPException(status_code=404, detail={"error": "ontology_disabled"})
-
-
-def _guard_demo() -> None:
-    """Refuse a WRITE under DEMO_MODE (PRP-0139 / UDR-0122; the CTR-0146 shape).
-
-    `.ontologies/` is shared process-wide, and this surface hands its contents
-    out directly: GET /catalog lists every ontology by name and
-    GET /{id}/export downloads the whole Turtle. Left writable on a demo host,
-    one visitor's uploaded model is readable -- and deletable -- by the next.
-    Reads stay open (UDR-0122 D2).
-    """
-    if settings.demo_mode:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "demo_mode",
-                "message": "Creating, editing, importing and deleting ontologies is disabled under DEMO_MODE.",
-            },
-        )
 
 
 def _entry_or_404(ontology_id: str) -> dict[str, str]:
@@ -380,16 +354,11 @@ def _with_iri(entry: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/catalog", dependencies=[Depends(verify_api_key)])
 async def list_catalog() -> dict:
-    """List the ontology catalog. 404 when the feature is disabled (SPA probe).
-
-    Carries ``demo_mode`` so the manager renders its read-only notice from the
-    SAME payload it already fetches (UDR-0122 D4).
-    """
+    """List the ontology catalog. 404 when the feature is disabled (SPA probe)."""
     _require_enabled()
     base = _iri_base()
     return {
         "ontologies": store.read_catalog(),
-        "demo_mode": bool(settings.demo_mode),
         # PRP-0218 (UDR-0200 D10): the New ontology dialog previews the IRIs from these.
         "iri_base": base,
         "iri_base_is_default": namespaces.is_default_base(base),
@@ -400,7 +369,6 @@ async def list_catalog() -> dict:
 async def create_ontology(body: OntologyCreate) -> dict:
     """Create a new, empty ontology (consumes CTR-0083)."""
     _require_enabled()
-    _guard_demo()
     block_for = _decider(body.short_name, body.ontology_iri)
 
     def initial(entry_id: str) -> str:
@@ -425,7 +393,6 @@ async def rename_ontology(ontology_id: str, body: OntologyRename) -> dict:
     mutating endpoint and consumes CTR-0083 (invariant 7).
     """
     _require_enabled()
-    _guard_demo()
     shacl_given = "shacl" in body.model_fields_set
     if body.name is None and body.description is None and not shacl_given and body.namespace is None:
         raise HTTPException(status_code=422, detail="Provide name, description, shacl and/or namespace")
@@ -481,10 +448,9 @@ async def reorder_catalog(body: CatalogOrder) -> dict:
     """Reorder the catalog (PRP-0213, UDR-0195 D7 / D8): the list order IS the order.
 
     Idempotent bulk set: unknown ids are ignored, catalog ids missing from ``ids`` are
-    appended in their prior relative order. 409 ``demo_mode`` like every catalog write.
+    appended in their prior relative order.
     """
     _require_enabled()
-    _guard_demo()
     entries = await run_in_threadpool(store.reorder_catalog, body.ids)
     return {"ontologies": entries}
 
@@ -531,7 +497,6 @@ def _shacl_block_or_422(ontology_id: str, raw: dict[str, Any] | None) -> dict[st
 async def delete_ontology(ontology_id: str) -> dict:
     """Delete an ontology: backup-then-remove + catalog entry removal (UDR-0084 D10)."""
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     await run_in_threadpool(store.delete_ontology, ontology_id)
     return {"deleted": True, "id": ontology_id}
@@ -580,7 +545,6 @@ async def import_ontology(
     JSON-LD ``@context`` is refused (422 ``remote_context_unsupported``), never fetched.
     """
     _require_enabled()
-    _guard_demo()
     data = await file.read()
     if len(data) > settings.ontology_max_file_bytes:
         raise HTTPException(
@@ -634,7 +598,7 @@ async def parse_file(ontology_id: str, file: UploadFile = File(...)) -> dict:
     The upload's parsers and guards (size limit 413, format detection, a remote JSON-LD
     ``@context`` refused with 422 ``remote_context_unsupported``); relative IRIs resolve
     against THIS ontology's base. Returns the CTR-0169 v3 projection of the file plus
-    ``dataset``, ``format`` and ``statement_count``. Allowed in demo mode (it writes nothing).
+    ``dataset``, ``format`` and ``statement_count``. It writes nothing.
     """
     _require_enabled()
     _entry_or_404(ontology_id)
@@ -707,7 +671,7 @@ async def inspect_table(
     class_iri: str = Form(default="", alias="class"),
 ) -> dict:
     """Read a CSV / TSV file: encoding, delimiter, columns, row count, first rows, and a
-    suggested mapping for ``class`` (UDR-0199 D4 / D5). Writes nothing; allowed in demo mode."""
+    suggested mapping for ``class`` (UDR-0199 D4 / D5). Writes nothing."""
     from app.ontology import tables
 
     _require_enabled()
@@ -742,7 +706,7 @@ async def preview_table(
     """Convert a table with a mapping, validate the stored model plus the rows with the
     ontology's SHACL configuration and trace every result to its rows (UDR-0199 D6-D9).
 
-    Writes nothing (D2); allowed in demo mode. 409 ``stale_revision`` when ``revision`` is
+    Writes nothing (D2). 409 ``stale_revision`` when ``revision`` is
     not the stored one. A validation that does not finish (time limit) answers the
     conversion with ``shacl.checked = false`` (D9: importing then needs an explicit choice).
     """
@@ -811,11 +775,10 @@ async def list_table_mappings(ontology_id: str) -> dict:
 
 @router.put("/{ontology_id}/table/mappings/{name}", dependencies=[Depends(verify_api_key)])
 async def save_table_mapping(ontology_id: str, name: str, body: dict[str, Any]) -> dict:
-    """Save or replace one named mapping (validated against CTR-0247); 409 in demo mode."""
+    """Save or replace one named mapping (validated against CTR-0247)."""
     from app.ontology import tables
 
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     try:
         mapping = tables.validate_mapping({**body, "name": name}, require_name=True)
@@ -826,9 +789,8 @@ async def save_table_mapping(ontology_id: str, name: str, body: dict[str, Any]) 
 
 @router.delete("/{ontology_id}/table/mappings/{name}", dependencies=[Depends(verify_api_key)])
 async def delete_table_mapping(ontology_id: str, name: str) -> dict:
-    """Remove one named mapping; 404 when there is none; 409 in demo mode."""
+    """Remove one named mapping; 404 when there is none."""
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     if not await run_in_threadpool(store.delete_mapping, ontology_id, name):
         raise HTTPException(status_code=404, detail={"error": "mapping_not_found"})
@@ -872,7 +834,6 @@ async def list_trash() -> dict:
 async def restore_deleted(ontology_id: str) -> dict:
     """Recreate a deleted ontology under its SAME id from its newest backup (D6)."""
     _require_enabled()
-    _guard_demo()
 
     def work() -> dict[str, Any]:
         backups = history.list_backups(ontology_id)
@@ -917,7 +878,6 @@ async def save_import_map(body: ImportMapSave) -> dict:
     import pyoxigraph as ox
 
     _require_enabled()
-    _guard_demo()
     known = {e["id"] for e in await run_in_threadpool(store.read_catalog)}
     seen: set[str] = set()
     entries: list[dict[str, str]] = []
@@ -1061,7 +1021,6 @@ async def restore_version(ontology_id: str, version: str, body: RestoreRequest) 
     line. The replaced state becomes the newest backup, so a restore can be undone.
     """
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     if version == history.CURRENT:
         raise HTTPException(status_code=422, detail={"error": "invalid_version", "message": "Pick an earlier version."})
@@ -1431,7 +1390,6 @@ async def save_ontology(ontology_id: str, body: ProjectionSave) -> dict:
     under the ontology's write lock, so no other save can interleave (UDR-0183 D4).
     """
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     legacy = sorted(set(body.model_extra or {}) & _LEGACY_PROJECTION_KEYS)
     if legacy:
@@ -1530,7 +1488,7 @@ async def apply_statement_operations(ontology_id: str, body: StatementOperations
 
     ``add`` / ``remove`` / ``replace`` (reifiers follow by default) / ``annotate``
     (a reifier with an IRI, minted as ``<base>r-<8 hex>`` when absent). Same guards
-    and lossless writer as ``PUT``: DEMO_MODE 409, a required revision (409
+    and lossless writer as ``PUT``: a required revision (409
     ``stale_revision``), 422 with a pointer for a malformed operation, 422
     ``statement_not_found`` for a statement the file does not hold; nothing is
     written unless every operation applies.
@@ -1543,7 +1501,6 @@ async def apply_statement_operations(ontology_id: str, body: StatementOperations
     under the ontology's write lock (D4).
     """
     _require_enabled()
-    _guard_demo()
     _entry_or_404(ontology_id)
     try:
         text, backup, report = await run_in_threadpool(_apply_and_save, ontology_id, body)

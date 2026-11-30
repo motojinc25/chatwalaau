@@ -175,14 +175,9 @@ def _annotate_model_warnings(spec: DeclarativeAgentSpec) -> DeclarativeAgentSpec
     """Append a non-fatal warning when a model.id is not configured (UDR-0072 D4).
 
     model.id is a preferred-default hint, not a hard filter, so an unconfigured model
-    is never fatal; it is surfaced as a visible warning instead. Skipped in DEMO_MODE
-    (the demo model set is fixed).
+    is never fatal; it is surfaced as a visible warning instead.
     """
     if not spec.model_filter:
-        return spec
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
         return spec
     configured = {model for model, _ in providers.resolve_models()}
     missing = [m for m in spec.model_filter if m not in configured]

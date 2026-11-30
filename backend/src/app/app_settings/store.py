@@ -603,7 +603,6 @@ def store_status() -> dict[str, Any]:
         "present": doc.present,
         "valid": valid,
         "error": error,
-        "demo_mode": settings.demo_mode,
     }
 
 

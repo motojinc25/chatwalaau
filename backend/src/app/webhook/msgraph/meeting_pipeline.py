@@ -13,7 +13,7 @@ It is triggered by a Graph webhook notification (CTR-0150 ``handle_notification`
 manually by Fetch (CTR-0154 / CTR-0155 ``fetch``), so the pipeline is testable without
 a live subscription (UDR-0076 D4). Meeting resolution + transcript fetch go through the
 Graph app-only client (CTR-0153, UDR-0076 D5); the summary JSON is produced through the
-registry chokepoint (CTR-0102/CTR-0070, DEMO_MODE honored, UDR-0076 D6); the output is
+registry chokepoint (CTR-0102/CTR-0070, UDR-0076 D6); the output is
 written into the CTR-0031 workspace jail (UDR-0076 D7).
 
 PRP-0098 / UDR-0077: the job gains an additive ``auth_mode`` param. ``app_only`` (default)

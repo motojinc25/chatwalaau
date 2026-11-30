@@ -45,19 +45,11 @@ class ToolError(ValueError):
     """A requested tool id that is unknown or not available for the seat's model."""
 
 
-def _scripted() -> bool:
-    from app.discussion.speakers import use_scripted_replies
-
-    return use_scripted_replies()
-
-
 def _function_available(tool_id: str) -> bool:
     if tool_id == CODE:
         from app.discussion import codemap
 
-        return codemap.available()  # the coding workspace, also for scripted turns (UDR-0219 D1)
-    if _scripted():
-        return True  # scripted turns never call a tool; the browser tests need the choice
+        return codemap.available()  # the coding workspace (UDR-0219 D1)
     from app.agent.declarative.tool_inventory import BUILTIN_FUNCTION_TOOLS
 
     return any(t.name == tool_id and t.available() for t in BUILTIN_FUNCTION_TOOLS)
@@ -65,8 +57,6 @@ def _function_available(tool_id: str) -> bool:
 
 def web_search_available(model: str) -> bool:
     """The ONE gate for hosted web search (UDR-0112 D3), applied to the seat's model."""
-    if _scripted():
-        return True
     from app.agent.harness.factory import web_search_withheld
 
     return not web_search_withheld(model)

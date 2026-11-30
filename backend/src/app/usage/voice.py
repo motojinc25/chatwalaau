@@ -25,7 +25,6 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from app.demo import is_demo_mode
 from app.usage.aggregate import _months_in_range, record_datetime
 from app.usage.ledger import _append_line, ledger_dir
 
@@ -62,8 +61,6 @@ def append_voice_usage(
     ended_at: datetime | None = None,
 ) -> None:
     """Append one ended Live session. Best-effort: never fails the close (UDR-0136 D6)."""
-    if is_demo_mode():
-        return  # Live is never offered in DEMO_MODE; kept for symmetry with CTR-0200.
     try:
         when = (ended_at or datetime.now(UTC)).astimezone(UTC)
         record = {

@@ -136,7 +136,6 @@ export function OntologyIrisBlock(props: {
   namespace?: CatalogNamespace | null
   base: string
   baseIsDefault: boolean
-  readOnly: boolean
   onSet: (payload: { short_name?: string; ontology_iri?: string }) => Promise<string | null>
 }) {
   const iris = irisOf(props.id, props.namespace)
@@ -151,7 +150,7 @@ export function OntologyIrisBlock(props: {
     <div className="space-y-2" data-testid="ontology-iris-block">
       <div className="text-xs font-semibold">IRIs</div>
       <IriTable iris={iris} copy />
-      {!iris.fixed && !props.readOnly && !setting && (
+      {!iris.fixed && !setting && (
         <Button variant="outline" size="sm" onClick={() => setSetting(true)}>
           Set IRI...
         </Button>

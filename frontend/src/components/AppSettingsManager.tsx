@@ -60,7 +60,7 @@ import { cn } from '@/lib/utils'
  * a "set"/"not set" chip. Saving PUTs the composed catalog, which rebuilds the
  * per-model agents (a brief "Applying model configuration..." overlay) and
  * broadcasts ACTIVE_AGENT_CHANGED_EVENT so the model selector / options controls
- * refresh without a page reload. In DEMO mode that editor is read-only.
+ * refresh without a page reload.
  *
  * The rest are APPLICATION SETTINGS groups (PRP-0136), one per group the backend
  * advertises at GET /api/app-settings. They are rendered by AppSettingsPanel
@@ -169,7 +169,6 @@ interface RoleDescriptor {
 
 interface CatalogStatus {
   active: boolean
-  demo_mode: boolean
   present: boolean
   path: string | null
   valid: boolean
@@ -522,7 +521,6 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 interface OfferingCardProps {
   offering: EditableOffering
   index: number
-  readOnly: boolean
   isChat: boolean
   envStatus: Record<string, boolean>
   expanded: boolean
@@ -535,7 +533,6 @@ interface OfferingCardProps {
 function OfferingCard({
   offering,
   index,
-  readOnly,
   isChat,
   envStatus,
   expanded,
@@ -585,7 +582,6 @@ function OfferingCard({
   // UDR-0046 D3) -- no new package.
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: offering._key,
-    disabled: readOnly,
   })
   const style = { transform: CSS.Transform.toString(transform), transition }
 
@@ -605,17 +601,15 @@ function OfferingCard({
       className={cn('rounded-md border bg-card p-3', isDragging && 'z-10 opacity-80')}>
       <div className={cn('flex items-center justify-between gap-2', expanded && 'mb-2')}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          {!readOnly && (
-            /* @dnd-kit `attributes` injects role/aria at runtime, which Biome cannot see statically. */
-            /* biome-ignore lint/a11y/useAriaPropsSupportedByRole: role is supplied at runtime by @dnd-kit `attributes` */
-            <span
-              aria-label="Reorder offering"
-              className="flex h-6 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
-              {...attributes}
-              {...listeners}>
-              <GripVertical className="h-3.5 w-3.5" />
-            </span>
-          )}
+          {/* @dnd-kit `attributes` injects role/aria at runtime, which Biome cannot see statically. */}
+          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: role is supplied at runtime by @dnd-kit `attributes` */}
+          <span
+            aria-label="Reorder offering"
+            className="flex h-6 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
+            {...attributes}
+            {...listeners}>
+            <GripVertical className="h-3.5 w-3.5" />
+          </span>
           <button
             type="button"
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -642,24 +636,21 @@ function OfferingCard({
                 type="radio"
                 name="default-chat"
                 checked={offering.default === true}
-                disabled={readOnly}
                 onChange={() => onSetDefault(index)}
               />
               Default
             </label>
           )}
         </div>
-        {!readOnly && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-destructive"
-            onClick={() => onRemove(index)}
-            aria-label="Remove offering"
-            title="Remove this offering">
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+          onClick={() => onRemove(index)}
+          aria-label="Remove offering"
+          title="Remove this offering">
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
       </div>
 
       {expanded && (
@@ -668,7 +659,6 @@ function OfferingCard({
             <Input
               className="h-8 text-xs"
               value={offering.id}
-              disabled={readOnly}
               placeholder="e.g. gpt-4o"
               onChange={(e) => onChange(index, { id: e.target.value })}
             />
@@ -678,7 +668,6 @@ function OfferingCard({
             <select
               className={CONTROL_CLASS}
               value={offering.provider}
-              disabled={readOnly}
               onChange={(e) => onChange(index, { provider: e.target.value as Provider })}>
               {providerChoices.map((p) => (
                 <option key={p} value={p}>
@@ -692,7 +681,6 @@ function OfferingCard({
             <Input
               className="h-8 text-xs"
               value={offering.model_ref}
-              disabled={readOnly}
               placeholder="e.g. gpt-4o or claude-sonnet-4"
               onChange={(e) => onChange(index, { model_ref: e.target.value })}
             />
@@ -703,7 +691,6 @@ function OfferingCard({
               <select
                 className={CONTROL_CLASS}
                 value={offering.family ?? ''}
-                disabled={readOnly}
                 onChange={(e) => onChange(index, { family: (e.target.value || undefined) as Family | undefined })}>
                 <option value="">Auto</option>
                 {FAMILIES.map((f) => (
@@ -720,7 +707,7 @@ function OfferingCard({
               <select
                 className={CONTROL_CLASS}
                 value={offering.hosting ?? ''}
-                disabled={readOnly || !isAnthropic}
+                disabled={!isAnthropic}
                 title={isAnthropic ? undefined : 'Hosting applies to the anthropic provider only'}
                 onChange={(e) => onChange(index, { hosting: (e.target.value || undefined) as Hosting | undefined })}>
                 <option value="">{isAnthropic ? '(default)' : 'anthropic only'}</option>
@@ -740,7 +727,6 @@ function OfferingCard({
                 min={1}
                 className="h-8 text-xs"
                 value={offering.context_window ?? ''}
-                disabled={readOnly}
                 placeholder="e.g. 128000"
                 onChange={(e) =>
                   onChange(index, { context_window: e.target.value ? Number.parseInt(e.target.value, 10) : undefined })
@@ -754,7 +740,6 @@ function OfferingCard({
               <Input
                 className="h-8 text-xs"
                 value={offering.endpoint ?? ''}
-                disabled={readOnly}
                 placeholder="Azure / Foundry resource URL"
                 onChange={(e) => onChange(index, { endpoint: e.target.value })}
               />
@@ -766,7 +751,6 @@ function OfferingCard({
               <Input
                 className="h-8 text-xs"
                 value={offering.base_url ?? ''}
-                disabled={readOnly}
                 placeholder="OpenAI-compatible gateway URL"
                 onChange={(e) => onChange(index, { base_url: e.target.value })}
               />
@@ -778,7 +762,6 @@ function OfferingCard({
               <Input
                 className="h-8 text-xs"
                 value={offering.api_version ?? ''}
-                disabled={readOnly}
                 placeholder="e.g. 2024-10-21"
                 onChange={(e) => onChange(index, { api_version: e.target.value })}
               />
@@ -791,7 +774,6 @@ function OfferingCard({
                 <Input
                   className="h-8 text-xs"
                   value={offering.connection_model_ref ?? ''}
-                  disabled={readOnly}
                   placeholder="e.g. gpt-realtime-mini"
                   onChange={(e) => onChange(index, { connection_model_ref: e.target.value })}
                 />
@@ -800,7 +782,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={offering.transport ?? ''}
-                  disabled={readOnly}
                   onChange={(e) =>
                     onChange(index, { transport: (e.target.value || undefined) as Transport | undefined })
                   }>
@@ -819,7 +800,6 @@ function OfferingCard({
             <Input
               className="h-8 text-xs"
               value={offering.api_key_env ?? ''}
-              disabled={readOnly}
               placeholder="ENV VAR NAME (never the value)"
               onChange={(e) => onChange(index, { api_key_env: e.target.value })}
             />
@@ -829,12 +809,7 @@ function OfferingCard({
             <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
               {ALL_OPERATIONS.map((op) => (
                 <label key={op} className="flex items-center gap-1 text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={ops.includes(op)}
-                    disabled={readOnly}
-                    onChange={(e) => toggleOp(op, e.target.checked)}
-                  />
+                  <input type="checkbox" checked={ops.includes(op)} onChange={(e) => toggleOp(op, e.target.checked)} />
                   {op}
                 </label>
               ))}
@@ -867,7 +842,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('web_search')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('web_search', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -893,7 +867,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('native_structured_output')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('native_structured_output', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -905,7 +878,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('mcp')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('mcp', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -917,7 +889,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('skills')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('skills', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -929,7 +900,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('image_generation')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('image_generation', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -941,7 +911,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('computer_use')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('computer_use', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -953,7 +922,6 @@ function OfferingCard({
                 <select
                   className={CONTROL_CLASS}
                   value={capabilityValue('code_act')}
-                  disabled={readOnly}
                   onChange={(e) => setCapability('code_act', e.target.value)}>
                   <option value="">Default (available)</option>
                   <option value="true">Available</option>
@@ -976,7 +944,6 @@ function OfferingCard({
               <select
                 className={CONTROL_CLASS}
                 value={imgDefaults.size ?? ''}
-                disabled={readOnly}
                 onChange={(e) => setImgDefault({ size: e.target.value || undefined })}>
                 <option value="">Default ({IMAGE_SIZE_PRESET_LABELS[IMAGE_PRODUCT_DEFAULTS.size]})</option>
                 {IMAGE_SIZE_PRESETS.map((s) => (
@@ -995,7 +962,6 @@ function OfferingCard({
               <select
                 className={CONTROL_CLASS}
                 value={imgDefaults.quality ?? ''}
-                disabled={readOnly}
                 onChange={(e) => setImgDefault({ quality: e.target.value || undefined })}>
                 <option value="">Default ({IMAGE_PRODUCT_DEFAULTS.quality})</option>
                 {IMAGE_QUALITIES.map((q) => (
@@ -1015,7 +981,6 @@ function OfferingCard({
               <select
                 className={CONTROL_CLASS}
                 value={imgDefaults.background ?? ''}
-                disabled={readOnly}
                 onChange={(e) => setImgDefault({ background: e.target.value || undefined })}>
                 <option value="">Default ({IMAGE_PRODUCT_DEFAULTS.background})</option>
                 {IMAGE_BACKGROUNDS.map((b) => (
@@ -1061,7 +1026,6 @@ export function AppSettingsManager() {
   // D6): dragging full-height editor cards to reorder them is unusable, and the
   // operator asked for the order to be quick to set.
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
-  const [demoBlocked, setDemoBlocked] = useState(false)
   const [search, setSearch] = useState('')
   const [selectedItem, setSelectedItem] = useState<string>(CATALOG_ITEM.id)
   // Application settings (CTR-0199). Fetched alongside the catalog when the modal
@@ -1075,7 +1039,6 @@ export function AppSettingsManager() {
 
   const adopt = useCallback((data: CatalogStatus) => {
     setStatus(data)
-    setDemoBlocked(data.demo_mode === true)
     const editable = (data.offerings ?? []).map((o) => ({ ...o, operations: opsOf(o), _key: nextKey() }))
     setOfferings(editable)
     // Preserve the auth_profiles block verbatim so the next save sends it back
@@ -1134,8 +1097,6 @@ export function AppSettingsManager() {
     void fetchCatalog()
     void fetchAppSettings()
   }, [fetchCatalog, fetchAppSettings])
-
-  const readOnly = demoBlocked
 
   // Dirty = the composed catalog (offerings + task-model roles) differs from what
   // was last loaded/saved.
@@ -1378,11 +1339,6 @@ export function AppSettingsManager() {
         return
       }
       const detail = await res.json().catch(() => null)
-      if (res.status === 409 || detail?.error === 'demo_mode') {
-        setDemoBlocked(true)
-        setSaveError(detail?.message || 'Editing is disabled in demo mode.')
-        return
-      }
       setSaveError(detail?.message || detail?.error || `Save failed (HTTP ${res.status}).`)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Save failed.')
@@ -1516,15 +1472,13 @@ export function AppSettingsManager() {
                           <Button
                             size="sm"
                             onClick={() => void doSave()}
-                            disabled={busy || readOnly || issues.length > 0 || !dirty}
+                            disabled={busy || issues.length > 0 || !dirty}
                             title={
-                              readOnly
-                                ? 'Disabled in demo mode'
-                                : !dirty
-                                  ? 'No changes to save'
-                                  : issues.length > 0
-                                    ? 'Resolve the highlighted issues before saving'
-                                    : 'Apply the composed catalog (rebuilds agents)'
+                              !dirty
+                                ? 'No changes to save'
+                                : issues.length > 0
+                                  ? 'Resolve the highlighted issues before saving'
+                                  : 'Apply the composed catalog (rebuilds agents)'
                             }>
                             Save
                           </Button>
@@ -1532,13 +1486,6 @@ export function AppSettingsManager() {
                       </div>
 
                       <div ref={bodyRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-                        {readOnly && (
-                          <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[12px] text-amber-700 dark:text-amber-400">
-                            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                            <span>Demo mode: the model catalog is read-only and cannot be changed.</span>
-                          </div>
-                        )}
-
                         {saveError && (
                           <div className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-2 text-[12px] text-destructive">
                             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1559,7 +1506,7 @@ export function AppSettingsManager() {
                           </div>
                         )}
 
-                        {issues.length > 0 && !readOnly && (
+                        {issues.length > 0 && (
                           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-700 dark:text-amber-400">
                             <div className="mb-1 flex items-center gap-1.5 font-medium">
                               <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
@@ -1614,7 +1561,6 @@ export function AppSettingsManager() {
                                         key={o._key}
                                         offering={o}
                                         index={i}
-                                        readOnly={readOnly}
                                         isChat={opsOf(o).includes('chat')}
                                         envStatus={envStatus}
                                         expanded={expandedKeys.has(o._key)}
@@ -1627,15 +1573,13 @@ export function AppSettingsManager() {
                                   </div>
                                 </SortableContext>
                               </DndContext>
-                              {!readOnly && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => addOffering(section.op)}
-                                  title={`Add a ${section.op} offering`}>
-                                  <Plus className="mr-1 h-3.5 w-3.5" /> Add {section.op} offering
-                                </Button>
-                              )}
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => addOffering(section.op)}
+                                title={`Add a ${section.op} offering`}>
+                                <Plus className="mr-1 h-3.5 w-3.5" /> Add {section.op} offering
+                              </Button>
                             </section>
                           )
                         })}
@@ -1676,7 +1620,6 @@ export function AppSettingsManager() {
                                     <select
                                       className={cn(CONTROL_CLASS, 'w-56 shrink-0')}
                                       value={bound}
-                                      disabled={readOnly}
                                       aria-label={`Model for ${role.label}`}
                                       onChange={(e) => setRole(role.key, e.target.value)}>
                                       <option value="">Follow session / default</option>

@@ -24,7 +24,6 @@ from app.agent.declarative.spec import DeclarativeAgentError, DeclarativeAgentSp
 from app.agent.identity import load_identity
 from app.agent.model_capabilities import subset_for_model
 from app.agui.agent_registry import _build_chat_client
-from app.demo import is_demo_mode, resolve_demo_models
 from app.workflow.transport import collect_via_stream
 
 if TYPE_CHECKING:
@@ -35,10 +34,6 @@ logger = logging.getLogger(__name__)
 
 def _pick_model(spec: DeclarativeAgentSpec) -> str:
     """Choose the model for a node agent: the spec's preferred, else the default."""
-    if is_demo_mode():
-        models = list(resolve_demo_models())
-        preferred = next((m for m in (spec.model_filter or []) if m in models), None)
-        return preferred or (models[0] if models else "")
     configured = [m for m, _ in providers.resolve_models()]
     if not configured:
         raise DeclarativeAgentError("No chat model is configured; author a 'chat' offering before running a workflow.")
@@ -91,8 +86,6 @@ def build_prompt_agent(
         spec=spec,
     )
 
-    # _build_chat_client short-circuits to DemoChatClient in DEMO_MODE, so the
-    # demo lane needs no special-casing here (UDR-0045 D7).
     client = _build_chat_client(model)
     # PRP-0194 / UDR-0176: the declarative executor calls the node NON-streaming, which
     # the provider SDKs refuse (Anthropic) or time out (OpenAI) at the effort ladder's
@@ -100,33 +93,31 @@ def build_prompt_agent(
     # every MAF layer, so the tool loop and the usage recorder are unchanged. This is
     # the only call site: the client is this node agent's own instance.
     client = collect_via_stream(client)
-    model_options = None
-    if not is_demo_mode():
-        # A workflow prompt node IS model-bound, so it goes through the same per-model
-        # capability seam the AgentRegistry uses (PRP-0185, UDR-0167 D5/D7). This is
-        # what keeps a withheld capability from reappearing through a workflow run --
-        # the hosted web-search attach that used to live here is now inside it.
-        #
-        # ``surface.instructions()`` is deliberately NOT read. A node agent is built
-        # with ``instructions=baked`` (the Identity alone) and the assembled slot-#3
-        # guidance has never reached it: the pre-PRP-0185 code computed the same
-        # string, appended WEB_SEARCH_INSTRUCTION to it, and dropped it on the floor
-        # -- invisible because the value arrived by tuple unpacking, which no linter
-        # flags. PRP-0185 does not change that behaviour; it only makes the dead
-        # value visible. Whether a workflow node SHOULD carry the tool guidance is a
-        # separate question with a separate answer (see the PRP-0185 completion
-        # report), and fixing it here would silently alter every workflow prompt.
-        surface = subset_for_model(model, tools, context_providers, guidance, allow_web_search=allows_web_search(spec))
-        tools = surface.tools
-        context_providers = surface.context_providers
-        model_options = providers.build_model_options(model, spec.model_options_override)
-        if spec.structured_output is not None:
-            so = providers.build_structured_output(
-                model,
-                spec.structured_output.get("schema"),
-                spec.structured_output.get("mode", "json_schema"),
-            )
-            model_options = providers.merge_generation_options(model_options, so)
+    # A workflow prompt node IS model-bound, so it goes through the same per-model
+    # capability seam the AgentRegistry uses (PRP-0185, UDR-0167 D5/D7). This is
+    # what keeps a withheld capability from reappearing through a workflow run --
+    # the hosted web-search attach that used to live here is now inside it.
+    #
+    # ``surface.instructions()`` is deliberately NOT read. A node agent is built
+    # with ``instructions=baked`` (the Identity alone) and the assembled slot-#3
+    # guidance has never reached it: the pre-PRP-0185 code computed the same
+    # string, appended WEB_SEARCH_INSTRUCTION to it, and dropped it on the floor
+    # -- invisible because the value arrived by tuple unpacking, which no linter
+    # flags. PRP-0185 does not change that behaviour; it only makes the dead
+    # value visible. Whether a workflow node SHOULD carry the tool guidance is a
+    # separate question with a separate answer (see the PRP-0185 completion
+    # report), and fixing it here would silently alter every workflow prompt.
+    surface = subset_for_model(model, tools, context_providers, guidance, allow_web_search=allows_web_search(spec))
+    tools = surface.tools
+    context_providers = surface.context_providers
+    model_options = providers.build_model_options(model, spec.model_options_override)
+    if spec.structured_output is not None:
+        so = providers.build_structured_output(
+            model,
+            spec.structured_output.get("schema"),
+            spec.structured_output.get("mode", "json_schema"),
+        )
+        model_options = providers.merge_generation_options(model_options, so)
 
     if usage_collector is not None:
         from app.workflow.usage import NodeUsageRecorder

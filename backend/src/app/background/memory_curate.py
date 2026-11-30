@@ -13,7 +13,7 @@ never blocks the chat path. Whole-memory reconciliation -- rather than a granula
 op diff -- lets the memory JUDGE existing content and avoids fragile substring
 matching (the CTR-0117 philosophy, UDR-0079 D7).
 
-Inert in DEMO_MODE and for temporary (``temp_``) threads (UDR-0079 D10). On finish
+Inert for temporary (``temp_``) threads (UDR-0079 D10). On finish
 it updates the per-turn like state (``memory_liked``, CTR-0014) to ``curated`` /
 ``failed`` and pushes a ``memory_curated`` event over the CTR-0110 notification hub
 so the like UI reflects completion in real time.
@@ -203,18 +203,16 @@ async def run_memory_curate_task(ctx: dict[str, Any]) -> None:
         len(assistant_text),
     )
 
-    # Skip temporary chats (UDR-0052 D7) and DEMO_MODE (no real LLM; never mutate
-    # the operator memory from scripted demo content).
+    # Skip temporary chats (UDR-0052 D7).
     from app.agent.temporary import is_temporary
-    from app.demo import is_demo_mode
 
-    if is_temporary(thread_id) or is_demo_mode():
+    if is_temporary(thread_id):
         logger.info(
-            "memory curation acked without a write (temporary chat or DEMO_MODE): thread=%s turn=%s",
+            "memory curation acked without a write (temporary chat): thread=%s turn=%s",
             thread_id,
             turn_key,
         )
-        set_liked(thread_id, turn_key, "curated")  # ack without a write in demo/temp
+        set_liked(thread_id, turn_key, "curated")  # ack without a write for a temporary chat
         await _push(thread_id, turn_key, "curated")
         return
 

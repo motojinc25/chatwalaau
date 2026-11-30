@@ -122,21 +122,9 @@ def _inputs_key(offering: Offering) -> tuple[Any, ...]:
 def current_tts_provider() -> tuple[TTSProvider | None, str]:
     """The TTS provider for the current catalog and App Settings, or ``(None, reason)``.
 
-    DEMO_MODE selects the demo provider (UDR-0041). Otherwise the catalog's ``speech``
-    offering decides; the built provider is reused until one of its inputs changes.
+    The catalog's ``speech`` offering decides; the built provider is reused until one of its inputs changes.
     """
     global _cache
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        key: Any = "demo"
-        if _cache is None or _cache[0] != key:
-            from app.demo.tts import DemoTTSProvider
-
-            logger.info("TTS lane: demo (DEMO_MODE)")
-            _cache = (key, DemoTTSProvider(), "")
-        return _cache[1], _cache[2]
-
     from app import models_catalog
     from app.core.config import settings
 

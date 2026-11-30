@@ -47,10 +47,8 @@ def codeact_resource_limits() -> dict[str, Any]:
 
 
 def codeact_runtime_open() -> bool:
-    """The per-run gates (D5): the App Setting is on and DEMO_MODE is off."""
-    from app.demo import is_demo_mode
-
-    return bool(settings.codeact_enabled) and not is_demo_mode()
+    """The per-run gate (D5): the App Setting is on."""
+    return bool(settings.codeact_enabled)
 
 
 class OffLoopExecuteCodeTool(MontyExecuteCodeTool):

@@ -59,10 +59,6 @@ def _annotate_model_warnings(spec: HarnessAgentSpec) -> HarnessAgentSpec:
     """
     if not spec.model_id:
         return spec
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        return spec
     configured = {model for model, _ in providers.resolve_models()}
     if spec.model_id not in configured:
         spec.warnings.append(
@@ -234,11 +230,8 @@ def load_inventory() -> dict:
 
     Every entry is mapped so a broken YAML is flagged (``loaded=false`` +
     ``error``) before the operator tries to select it. ``runnable`` is false on
-    ANY warning (UDR-0119 D8) and always false under DEMO_MODE (D7).
+    ANY warning (UDR-0119 D8).
     """
-    from app.demo import is_demo_mode
-
-    demo = is_demo_mode()
     agents: list[dict] = []
     for cid, path, group_path in discover_files():
         entry: dict = {
@@ -267,14 +260,14 @@ def load_inventory() -> dict:
             entry["description"] = spec.description
             entry["loaded"] = True
             entry["warnings"] = spec.warnings
-            entry["runnable"] = not spec.warnings and not demo
+            entry["runnable"] = not spec.warnings
             entry["policy"] = policy_summary(spec)
         except HarnessAgentError as exc:
             entry["error"] = str(exc)
         except OSError as exc:
             entry["error"] = f"Could not read file: {exc}"
         agents.append(entry)
-    return {"harness_dir": str(_agents_dir() or ""), "demo_mode": demo, "agents": agents}
+    return {"harness_dir": str(_agents_dir() or ""), "agents": agents}
 
 
 __all__ = [

@@ -362,7 +362,7 @@ def apply_memory_operation(operation: str, content: str = "", old: str = "") -> 
 
     This function does NOT check ``USER_PROFILE_ENABLED``, the temporary
     contextvar, or the ``target`` -- callers gate those (the inline tool does so
-    above; the extractor gates enable + temporary + DEMO_MODE before calling).
+    above; the extractor gates enable + temporary before calling).
     Returns a JSON result string: ``{"status": "applied"}`` or
     ``{"status": "rejected", "reason": "..."}``.
     """

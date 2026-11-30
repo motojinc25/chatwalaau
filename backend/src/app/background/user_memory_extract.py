@@ -20,7 +20,7 @@ error-isolated), so reconciliation never blocks or fails the chat turn. Gated by
 default is byte-for-byte Phase 1 behavior. Throttled by
 ``USER_MEMORY_EXTRACTION_EVERY_N_TURNS`` via the additive ``memory_extracted_index``
 session-metadata cursor (CTR-0014): below the threshold the task is a cheap no-op
-(no LLM call). ``temp_`` chats (UDR-0052 D7) and DEMO_MODE never reconcile.
+(no LLM call). ``temp_`` chats (UDR-0052 D7) never reconcile.
 
 Safety: the reconciled profile is written only when it is non-empty (so a bad
 rewrite can never WIPE the memory) and differs from the current one (so a stable
@@ -238,12 +238,10 @@ async def run_user_memory_extract_task(ctx: dict[str, Any]) -> None:
     if not thread_id or not isinstance(messages, list):
         return
 
-    # Skip temporary chats (UDR-0052 D7) and DEMO_MODE (no real LLM; never mutate
-    # the operator profile from scripted demo content).
+    # Skip temporary chats (UDR-0052 D7).
     from app.agent.temporary import is_temporary
-    from app.demo import is_demo_mode
 
-    if is_temporary(thread_id) or is_demo_mode():
+    if is_temporary(thread_id):
         return
 
     user_turns = _user_turn_count(messages)

@@ -68,7 +68,6 @@ function CommitInput(props: {
   onCommit: (text: string) => boolean | undefined
   placeholder?: string
   list?: string
-  disabled?: boolean
   title?: string
   className?: string
   ariaLabel: string
@@ -90,7 +89,6 @@ function CommitInput(props: {
       value={text}
       placeholder={props.placeholder}
       list={props.list}
-      disabled={props.disabled}
       title={invalid ? 'Not understood: use a prefixed name, <iri> or a full IRI' : props.title}
       aria-label={props.ariaLabel}
       onChange={(e) => setText(e.target.value)}
@@ -133,7 +131,6 @@ export interface ShapesViewProps {
   graph: ShapesGraph
   onGraphChange: (graph: ShapesGraph) => void
   graphLabel: (graph: ShapesGraph) => string
-  readOnly: boolean
   /** The ontology's minting base (`<base>shape-<name>`). */
   base: string
   classOptions: string[]
@@ -186,7 +183,7 @@ export function ShapesView(props: ShapesViewProps) {
   const listId = useMemo(() => `shapes-${Math.random().toString(36).slice(2, 8)}`, [])
   const g = props.graph
   const edit = (update: (prev: OntologyModel) => OntologyModel) => {
-    if (!props.readOnly) props.onUpdate(update)
+    props.onUpdate(update)
   }
   const addShape = () => {
     const name = newName.trim().replace(/\s+/g, '-')
@@ -238,7 +235,7 @@ export function ShapesView(props: ShapesViewProps) {
         </Button>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-zinc-50 p-3">
-        {!props.readOnly && props.graphs.length > 0 && (
+        {props.graphs.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 rounded border border-dashed bg-white p-2 text-[11px]">
             <span className="font-medium text-zinc-700">New node shape</span>
             <input
@@ -280,7 +277,6 @@ export function ShapesView(props: ShapesViewProps) {
             compact={compact}
             expand={expand}
             listId={listId}
-            readOnly={props.readOnly}
             edit={edit}
             resultCount={props.resultCounts.get(termKey(shape.term)) ?? 0}
             onShowResults={() => props.onShowResults(shape.term)}
@@ -321,7 +317,6 @@ function NodeShapeCard(props: {
   compact: (value: string) => string
   expand: (text: string) => string | null
   listId: string
-  readOnly: boolean
   edit: (update: (prev: OntologyModel) => OntologyModel) => void
   resultCount: number
   onShowResults: () => void
@@ -368,47 +363,42 @@ function NodeShapeCard(props: {
             key={`${target.kind}${termKey(target.value)}`}
             className="flex items-center gap-0.5 rounded bg-indigo-50 px-1 text-indigo-800">
             {TARGET_LABELS[target.kind]} {showTerm(target.value, compact)}
-            {!props.readOnly && (
-              <button
-                type="button"
-                className="text-indigo-400 hover:text-red-600"
-                aria-label={`Remove target ${showTerm(target.value, compact)}`}
-                onClick={() => edit((prev) => setTarget(prev, g, shape.term, target.kind, target.value, false))}>
-                x
-              </button>
-            )}
+            <button
+              type="button"
+              className="text-indigo-400 hover:text-red-600"
+              aria-label={`Remove target ${showTerm(target.value, compact)}`}
+              onClick={() => edit((prev) => setTarget(prev, g, shape.term, target.kind, target.value, false))}>
+              x
+            </button>
           </span>
         ))}
-        {!props.readOnly && (
-          <span className="flex items-center gap-0.5">
-            <select
-              className="h-6 rounded border border-zinc-200 bg-white px-0.5 text-[10px]"
-              aria-label="Target kind"
-              value={targetKind}
-              onChange={(e) => setTargetKind(e.target.value as TargetKind)}>
-              {TARGET_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {TARGET_LABELS[kind]}
-                </option>
-              ))}
-            </select>
-            <input
-              className={cn(inputClass, 'w-32')}
-              placeholder="ex:Book"
-              aria-label="New target"
-              list={targetKind === 'targetClass' ? `${props.listId}-classes` : `${props.listId}-properties`}
-              value={targetText}
-              onChange={(e) => setTargetText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && addTarget()}
-            />
-          </span>
-        )}
+        <span className="flex items-center gap-0.5">
+          <select
+            className="h-6 rounded border border-zinc-200 bg-white px-0.5 text-[10px]"
+            aria-label="Target kind"
+            value={targetKind}
+            onChange={(e) => setTargetKind(e.target.value as TargetKind)}>
+            {TARGET_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {TARGET_LABELS[kind]}
+              </option>
+            ))}
+          </select>
+          <input
+            className={cn(inputClass, 'w-32')}
+            placeholder="ex:Book"
+            aria-label="New target"
+            list={targetKind === 'targetClass' ? `${props.listId}-classes` : `${props.listId}-properties`}
+            value={targetText}
+            onChange={(e) => setTargetText(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && addTarget()}
+          />
+        </span>
         {!shape.self && (
           <div className="flex items-center gap-1 text-zinc-600">
             severity
             <SeveritySelect
               value={severity}
-              disabled={props.readOnly}
               onChange={(value) => edit((prev) => setField(prev, g, shape.term, 'severity', value ? [iri(value)] : []))}
             />
           </div>
@@ -424,17 +414,15 @@ function NodeShapeCard(props: {
           onClick={props.onShowResults}>
           {props.resultCount > 0 ? `${props.resultCount} result${props.resultCount === 1 ? '' : 's'}` : 'no results'}
         </button>
-        {!props.readOnly && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-zinc-400 hover:text-red-600"
-            aria-label={`Delete ${showTerm(shape.term, compact)}`}
-            title="Delete this node shape (and its property shapes)"
-            onClick={() => edit((prev) => removeNodeShape(prev, g, shape.term))}>
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-zinc-400 hover:text-red-600"
+          aria-label={`Delete ${showTerm(shape.term, compact)}`}
+          title="Delete this node shape (and its property shapes)"
+          onClick={() => edit((prev) => removeNodeShape(prev, g, shape.term))}>
+          <Trash2 className="h-3 w-3" />
+        </Button>
       </div>
       {!shape.self && (
         <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1 text-zinc-600">
@@ -443,7 +431,6 @@ function NodeShapeCard(props: {
             <CommitInput
               ariaLabel="Node shape message"
               value={message?.type === 'literal' ? message.value : ''}
-              disabled={props.readOnly}
               onCommit={(text) => {
                 edit((prev) =>
                   setField(prev, g, shape.term, 'message', text.trim() ? [messageLiteral(text, message)] : []),
@@ -455,7 +442,6 @@ function NodeShapeCard(props: {
           <label className="flex items-center gap-1" title="Only the listed properties (and ignored ones) are allowed">
             <input
               type="checkbox"
-              disabled={props.readOnly}
               checked={shape.values.closed?.[0]?.type === 'literal' && shape.values.closed[0].value === 'true'}
               onChange={(e) =>
                 edit((prev) => setField(prev, g, shape.term, 'closed', e.target.checked ? [booleanLiteral(true)] : []))
@@ -469,7 +455,6 @@ function NodeShapeCard(props: {
               <CommitInput
                 ariaLabel="Ignored properties"
                 value={(shape.values.ignoredProperties ?? []).map((t) => showTerm(t, compact)).join(' ')}
-                disabled={props.readOnly}
                 placeholder="rdf:type ex:note"
                 onCommit={(text) => {
                   const terms = parseTerms(text, expand)
@@ -483,7 +468,6 @@ function NodeShapeCard(props: {
           <label className="flex items-center gap-1" title="A deactivated shape is not validated">
             <input
               type="checkbox"
-              disabled={props.readOnly}
               checked={
                 shape.values.deactivated?.[0]?.type === 'literal' && shape.values.deactivated[0].value === 'true'
               }
@@ -519,14 +503,13 @@ function NodeShapeCard(props: {
               compact={compact}
               expand={expand}
               listId={props.listId}
-              readOnly={props.readOnly}
               edit={edit}
               highlighted={props.highlight !== null && props.highlight.path === row.path?.text}
             />
           ))}
         </tbody>
       </table>
-      {!props.readOnly && !shape.self && (
+      {!shape.self && (
         <div className="flex items-center gap-1 border-t px-2 py-1">
           <input
             className={cn(inputClass, 'w-48')}
@@ -557,17 +540,12 @@ function messageLiteral(text: string, previous: Term | undefined): Term {
   return literal(text.trim(), language ? { language } : {})
 }
 
-function SeveritySelect(props: {
-  value: Term | undefined
-  disabled: boolean
-  onChange: (value: string | null) => void
-}) {
+function SeveritySelect(props: { value: Term | undefined; onChange: (value: string | null) => void }) {
   const current = props.value?.type === 'iri' ? props.value.value : ''
   return (
     <select
       className="h-6 rounded border border-zinc-200 bg-white px-0.5 text-[10px]"
       aria-label="Severity"
-      disabled={props.disabled}
       value={current}
       onChange={(e) => props.onChange(e.target.value || null)}>
       <option value="">(Violation)</option>
@@ -610,7 +588,6 @@ function PropertyRow(props: {
   compact: (value: string) => string
   expand: (text: string) => string | null
   listId: string
-  readOnly: boolean
   edit: (update: (prev: OntologyModel) => OntologyModel) => void
   highlighted: boolean
 }) {
@@ -633,7 +610,7 @@ function PropertyRow(props: {
     <>
       <tr className={cn('border-t align-top', props.highlighted && 'bg-blue-50')}>
         <td className="px-2 py-1">
-          {row.path?.editable && !props.readOnly ? (
+          {row.path?.editable ? (
             <CommitInput
               ariaLabel="Path"
               value={row.path.text}
@@ -657,7 +634,6 @@ function PropertyRow(props: {
             <select
               className="h-6 w-[70px] shrink-0 rounded border border-zinc-200 bg-white px-0.5 text-[10px]"
               aria-label="Value type kind"
-              disabled={props.readOnly}
               value={valueKind}
               onChange={(e) => {
                 const kind = e.target.value
@@ -678,7 +654,6 @@ function PropertyRow(props: {
               <select
                 className="h-6 min-w-0 flex-1 rounded border border-zinc-200 bg-white px-0.5 text-[10px]"
                 aria-label="Node kind"
-                disabled={props.readOnly}
                 value={valueTerm?.type === 'iri' ? valueTerm.value : ''}
                 onChange={(e) => set('nodeKind', [iri(e.target.value)])}>
                 {NODE_KINDS.map((kind) => (
@@ -692,7 +667,6 @@ function PropertyRow(props: {
                 ariaLabel={valueKind === 'datatype' ? 'Datatype' : 'Class'}
                 value={valueTerm ? showTerm(valueTerm, compact) : ''}
                 list={valueKind === 'datatype' ? `${props.listId}-datatypes` : `${props.listId}-classes`}
-                disabled={props.readOnly}
                 onCommit={(text) => {
                   const target = expand(text)
                   if (!target) return false
@@ -707,7 +681,6 @@ function PropertyRow(props: {
           <CommitInput
             ariaLabel="Min count"
             value={v.minCount?.[0]?.type === 'literal' ? v.minCount[0].value : ''}
-            disabled={props.readOnly}
             placeholder="-"
             onCommit={(text) => {
               if (!text.trim()) {
@@ -725,7 +698,6 @@ function PropertyRow(props: {
           <CommitInput
             ariaLabel="Max count"
             value={v.maxCount?.[0]?.type === 'literal' ? v.maxCount[0].value : ''}
-            disabled={props.readOnly}
             placeholder="-"
             onCommit={(text) => {
               if (!text.trim()) {
@@ -762,7 +734,6 @@ function PropertyRow(props: {
           <CommitInput
             ariaLabel="Message"
             value={message?.type === 'literal' ? message.value : ''}
-            disabled={props.readOnly}
             onCommit={(text) => {
               set('message', text.trim() ? [messageLiteral(text, message)] : [])
               return true
@@ -770,7 +741,7 @@ function PropertyRow(props: {
           />
         </td>
         <td className="px-1 py-1 text-right">
-          {!props.readOnly && !props.shape.self && (
+          {!props.shape.self && (
             <button
               type="button"
               className="text-zinc-400 hover:text-red-600"
@@ -790,7 +761,6 @@ function PropertyRow(props: {
                 <span className="w-20 shrink-0">severity</span>
                 <SeveritySelect
                   value={v.severity?.[0]}
-                  disabled={props.readOnly}
                   onChange={(value) => set('severity', value ? [iri(value)] : [])}
                 />
               </div>
@@ -801,14 +771,12 @@ function PropertyRow(props: {
                     <input
                       type="checkbox"
                       aria-label={item.label}
-                      disabled={props.readOnly}
                       checked={isTrue(v[item.field]?.[0])}
                       onChange={(e) => set(item.field, e.target.checked ? [booleanLiteral(true)] : [])}
                     />
                   ) : (
                     <CommitInput
                       ariaLabel={item.label}
-                      disabled={props.readOnly}
                       value={fieldText(v[item.field], item.kind, compact)}
                       onCommit={(text) => {
                         if (!text.trim()) {

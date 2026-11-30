@@ -12,8 +12,8 @@ thumbs-up.
   follows the read convention). The SPA hides the like affordance when disabled.
 
 Un-liking then re-liking re-dispatches (the toggle is stateless beyond the
-persisted ``memory_liked`` marker). The background task is inert in DEMO_MODE and
-for temporary chats; it pushes a ``memory_curated`` event on completion (CTR-0110).
+persisted ``memory_liked`` marker). The background task is inert for temporary
+chats; it pushes a ``memory_curated`` event on completion (CTR-0110).
 """
 
 from __future__ import annotations

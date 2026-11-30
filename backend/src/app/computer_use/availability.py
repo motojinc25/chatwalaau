@@ -1,21 +1,20 @@
 """Where Computer Use exists: generic host facts, never Desktop detection (UDR-0171 D1).
 
-The tools are OFFERED only when every host fact H1-H6 holds. The Desktop app and a
+The tools are OFFERED only when every host fact H1-H5 holds. The Desktop app and a
 local ``dev:full`` on Windows satisfy them by construction; a server deployment fails
-H3, H5 or H6. Nothing here names the Desktop, so UDR-0151 D1 / invariant I1 hold.
+H2, H4 or H5. Nothing here names the Desktop, so UDR-0151 D1 / invariant I1 hold.
 
 ========  =============================================  ==========================
 fact      condition                                      reason when false
 ========  =============================================  ==========================
 H1        ``COMPUTER_USE_ENABLED=true`` (.env gate)      ``disabled``
-H2        not ``DEMO_MODE``                              ``demo_mode``
-H3        ``sys.platform == "win32"``                    ``unsupported_platform``
-H4        the desktop provider executable resolves       ``missing_dependency``
-H5        an interactive input desktop, not session 0    ``no_interactive_desktop``
-H6        the backend binds loopback                     ``not_loopback``
+H2        ``sys.platform == "win32"``                    ``unsupported_platform``
+H3        the desktop provider executable resolves       ``missing_dependency``
+H4        an interactive input desktop, not session 0    ``no_interactive_desktop``
+H5        the backend binds loopback                     ``not_loopback``
 ========  =============================================  ==========================
 
-H7 (the run came from a loopback peer) and H8 (the desktop is not locked) are checked
+H6 (the run came from a loopback peer) and H7 (the desktop is not locked) are checked
 per CALL by the tools.
 """
 
@@ -39,7 +38,7 @@ class Availability:
 
 @functools.cache
 def _dependencies_present() -> bool:
-    """H4: the desktop provider can be started (PRP-0191, UDR-0173 D9).
+    """H3: the desktop provider can be started (PRP-0191, UDR-0173 D9).
 
     The ``chatwalaau-computer-use`` executable is installed (the wheel is a Windows x64
     dependency of chatwalaau), or ``COMPUTER_USE_PROVIDER_COMMAND`` names another one.
@@ -51,7 +50,7 @@ def _dependencies_present() -> bool:
 
 @functools.cache
 def _interactive_session() -> bool:
-    """H5 at startup: a service (session 0) or a headless session cannot be driven."""
+    """H4 at startup: a service (session 0) or a headless session cannot be driven."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -68,20 +67,16 @@ def _interactive_session() -> bool:
     user32.OpenInputDesktop.restype = wintypes.HANDLE
     desk = user32.OpenInputDesktop(0, False, 0x0100)
     if not desk:
-        # Locked right now is not "no desktop": the session is interactive, H8 covers it.
+        # Locked right now is not "no desktop": the session is interactive, H7 covers it.
         return bool(user32.GetDesktopWindow())
     user32.CloseDesktop(wintypes.HANDLE(desk))
     return True
 
 
 def availability() -> Availability:
-    """The H1-H6 verdict. Cheap: the expensive probes are cached for the process."""
-    from app.demo import is_demo_mode
-
+    """The H1-H5 verdict. Cheap: the expensive probes are cached for the process."""
     if not settings.computer_use_enabled:
         return Availability(False, "disabled")
-    if is_demo_mode():
-        return Availability(False, "demo_mode")
     if sys.platform != "win32":
         return Availability(False, "unsupported_platform")
     if not _dependencies_present():

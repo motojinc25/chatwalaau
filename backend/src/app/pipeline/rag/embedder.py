@@ -46,11 +46,9 @@ def _create_client() -> AzureOpenAI:
     AzureCliCredential() via azure_ad_token_provider.
 
     Model Offering Catalog (PRP-0114, UDR-0095 D1): the single ``embeddings``
-    offering is the SOLE source of the embedding model identity (non-demo). It
-    supplies deployment / endpoint / api_version / api_key; a base_url offering
-    builds a plain OpenAI client. No offering (non-demo) -> raise an actionable
-    error (this function is never reached under DEMO_MODE, which routes to
-    DemoEmbedder, UDR-0095 D4). The offering may omit ``endpoint`` (falls back to
+    offering is the SOLE source of the embedding model identity. It supplies
+    deployment / endpoint / api_version / api_key; a base_url offering builds a
+    plain OpenAI client. No offering -> raise an actionable error. The offering may omit ``endpoint`` (falls back to
     the shared AZURE_OPENAI_ENDPOINT) and ``api_version`` (falls back to
     DEFAULT_EMBEDDING_API_VERSION).
 
@@ -100,18 +98,6 @@ def reset_client_for_tests() -> None:
     _client = None
 
 
-def _is_demo_mode_env() -> bool:
-    """Return True when DEMO_MODE is enabled (env-only check).
-
-    The batch MCP server runs in a child process so it cannot import
-    ``app.demo`` reliably (it would need a fresh ``Settings``
-    construction). Check the env var directly -- the value is the
-    same string format pydantic parses for ``bool`` Settings fields.
-    """
-    raw = (os.environ.get("DEMO_MODE") or "").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
-
-
 def embed_texts(
     texts: list[str],
     model: str | None = None,
@@ -128,20 +114,9 @@ def embed_texts(
 
     Returns:
         List of embedding vectors (same order as input texts).
-
-    PRP-0066 / UDR-0041: when DEMO_MODE=true the deterministic hash-based
-    DemoEmbedder replaces the Azure call -- same dimensionality (1536),
-    same return shape, zero outbound traffic.
     """
     if not texts:
         return []
-
-    if _is_demo_mode_env():
-        from app.demo.embedder import embed_demo_batch
-
-        embeddings = embed_demo_batch(texts)
-        logger.info("Embedded %d texts via DemoEmbedder (1536-dim hash)", len(embeddings))
-        return embeddings
 
     if model is not None:
         deployment = model
@@ -188,12 +163,9 @@ def embed_texts_batched(
     if not texts:
         return []
 
-    # PRP-0114 / UDR-0095 D4: under DEMO_MODE do NOT construct an Azure client (it
-    # would require an embeddings offering that a demo host never authors); each
-    # batch routes to DemoEmbedder inside embed_texts. Non-demo builds the client
-    # once and reuses it across batches (PRP-0047).
+    # The client is built once and reused across batches (PRP-0047).
     azure_client = client
-    if azure_client is None and not _is_demo_mode_env():
+    if azure_client is None:
         azure_client = _get_client()
 
     all_embeddings: list[list[float]] = []

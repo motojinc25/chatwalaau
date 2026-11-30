@@ -27,7 +27,6 @@ from app.agent.declarative.spec import CORE_AGENT_ID, DeclarativeAgentError, Dec
 from app.agent.identity import load_identity
 from app.agent.model_capabilities import subset_for_model
 from app.agui.agent_registry import _build_chat_client
-from app.demo import is_demo_mode
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +111,6 @@ def get_bound_agent(spec: DeclarativeAgentSpec, generation: int) -> BoundAgent:
 
 def _build(spec: DeclarativeAgentSpec, model: str) -> BoundAgent:
     # Local import avoids the agent_factory <-> openai_api import cycle.
-    from app.agent.capability_guidance import render_capability_guidance
     from app.agui.agent_factory import _build_tools_and_instructions
 
     tools, context_providers, guidance, middleware = _build_tools_and_instructions(
@@ -122,23 +120,19 @@ def _build(spec: DeclarativeAgentSpec, model: str) -> BoundAgent:
         include_computer_use=False,
     )
     client = _build_chat_client(model)
-    default_options: dict[str, Any] = {}
-    if is_demo_mode():
-        capabilities = render_capability_guidance(guidance)
-    else:
-        surface = subset_for_model(model, tools, context_providers, guidance, allow_web_search=allows_web_search(spec))
-        tools = surface.tools
-        context_providers = surface.context_providers
-        capabilities = surface.instructions()
-        default_options = dict(providers.build_model_options(model, spec.model_options_override) or {})
-        if spec.structured_output is not None:
-            so = providers.build_structured_output(
-                model, spec.structured_output.get("schema"), spec.structured_output.get("mode", "json_schema")
-            )
-            default_options = dict(providers.merge_generation_options(default_options, so) or {})
-        # Client-managed conversation, as the registry does (PRP-0142).
-        if providers.stores_responses_server_side(model):
-            default_options.setdefault("store", False)
+    surface = subset_for_model(model, tools, context_providers, guidance, allow_web_search=allows_web_search(spec))
+    tools = surface.tools
+    context_providers = surface.context_providers
+    capabilities = surface.instructions()
+    default_options: dict[str, Any] = dict(providers.build_model_options(model, spec.model_options_override) or {})
+    if spec.structured_output is not None:
+        so = providers.build_structured_output(
+            model, spec.structured_output.get("schema"), spec.structured_output.get("mode", "json_schema")
+        )
+        default_options = dict(providers.merge_generation_options(default_options, so) or {})
+    # Client-managed conversation, as the registry does (PRP-0142).
+    if providers.stores_responses_server_side(model):
+        default_options.setdefault("store", False)
 
     agent = Agent(
         name=f"ChatWalaau-API-Agent-{spec.id}",

@@ -157,22 +157,10 @@ def _inputs_key(offering: Offering) -> tuple[Any, ...]:
 def current_stt_provider() -> tuple[STTProvider | None, str]:
     """The STT provider for the current catalog and App Settings, or ``(None, reason)``.
 
-    DEMO_MODE selects the demo provider (UDR-0041). Otherwise the catalog's
-    ``transcription`` offering decides; the built provider is reused until one of its
-    inputs changes, so a request never rebuilds it and a save never leaves a stale one.
+    The catalog's ``transcription`` offering decides; the built provider is reused
+    until one of its inputs changes, so a request never rebuilds it and a save never leaves a stale one.
     """
     global _cache
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        key: Any = "demo"
-        if _cache is None or _cache[0] != key:
-            from app.demo.stt import DemoSTTProvider
-
-            logger.info("STT lane: demo (DEMO_MODE)")
-            _cache = (key, DemoSTTProvider(), "")
-        return _cache[1], _cache[2]
-
     from app import models_catalog
     from app.core.config import settings
 

@@ -2,8 +2,8 @@
 
 One tool for every combination the service accepts: one question, several questions of
 one type, or several types, all about ONE input (operator A6 = interpretation (a)).
-It is registered exactly when the catalog has a ``decision`` offering, or in
-DEMO_MODE (UDR-0201 D3, ``agui.agent_factory``).
+It is registered exactly when the catalog has a ``decision`` offering (UDR-0201 D3,
+``agui.agent_factory``).
 
 The tool never raises into the agent run: every outcome is a JSON string -- the
 normalized result (D7), ``invalid_questions`` with the problems (D6), or a
@@ -12,7 +12,6 @@ normalized result (D7), ``invalid_questions`` with the problems (D6), or a
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from typing import Annotated, Any
@@ -54,37 +53,6 @@ def _current_thread_id() -> str | None:
         return None
 
 
-def _demo_answers(state: Any, questions: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Deterministic placeholder answers in the wire shape (UDR-0201 D11): a hash decides."""
-    seed = json.dumps({"state": state, "questions": questions}, sort_keys=True, ensure_ascii=False)
-    answers: dict[str, Any] = {}
-    for name, question in questions.items():
-        digest = int(hashlib.sha256(f"{seed}|{name}".encode()).hexdigest(), 16)
-        qtype = question["type"]
-        if qtype == "noul":
-            answers[name] = {"type": "noul", "probability": round((digest % 1000) / 1000, 3)}
-        elif qtype == "choice":
-            labels = list(question["criteria"])
-            pick = digest % len(labels)
-            rest = round(0.3 / max(1, len(labels) - 1), 4)
-            answers[name] = {
-                "type": "choice",
-                "choice": labels[pick],
-                "probabilities": {lab: (0.7 if i == pick else rest) for i, lab in enumerate(labels)},
-            }
-        else:
-            levels = len(question["criteria"])
-            pick = digest % levels
-            rest = round(0.3 / max(1, levels - 1), 4)
-            probs = [0.7 if i == pick else rest for i in range(levels)]
-            answers[name] = {
-                "type": "score",
-                "score": sum(i * p for i, p in enumerate(probs)),
-                "probabilities": probs,
-            }
-    return answers
-
-
 def build_result(
     data: dict[str, Any], questions: dict[str, dict[str, Any]], offering_id: str
 ) -> tuple[dict[str, Any], dict[str, int | None]]:
@@ -112,17 +80,6 @@ async def decision_evaluate(
     normalized, problems = schema.validate_request(state, questions, limits)
     if problems:
         return json.dumps({"error": "invalid_questions", "problems": problems}, ensure_ascii=False)
-
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        result, _usage = build_result(
-            {"model": "microsoft-decision-1 (demo)", "answers": _demo_answers(state, normalized)},
-            normalized,
-            "demo",
-        )
-        result["demo"] = True
-        return json.dumps(result, ensure_ascii=False)
 
     target = client.resolve_target()
     if target is None:

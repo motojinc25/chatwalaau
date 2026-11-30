@@ -10,10 +10,8 @@ Model -> provider routing comes SOLELY from the Model Offering Catalog
 env namespaces (``AZURE_OPENAI_MODELS`` / ``ANTHROPIC_MODELS`` /
 ``OPENAI_MODELS`` / ``FOUNDRY_MODELS``) have been REMOVED -- there is no
 env-namespace routing lane. ``resolve_models()`` returns the catalog's chat
-offerings in authored file order (UDR-0093 D1) and is empty for a non-demo
-deployment with no catalog (the agent registry fail-fasts, UDR-0094 D1).
-DEMO_MODE never reaches this module -- the registry short-circuits to
-DemoChatClient before dispatch (UDR-0045 D7).
+offerings in authored file order (UDR-0093 D1) and is empty for a deployment
+with no catalog (the agent registry fail-fasts, UDR-0094 D1).
 """
 
 from __future__ import annotations
@@ -44,7 +42,7 @@ def resolve_models() -> list[tuple[str, str]]:
     Chat routing comes SOLELY from the Model Offering Catalog (PRP-0113 /
     UDR-0094 D1): the chat offerings in AUTHORED FILE ORDER (UDR-0093 D1 -- the
     default is NOT hoisted); ``model`` is the offering id and ``provider_name``
-    its declared provider. Returns ``[]`` for a non-demo deployment with no
+    its declared provider. Returns ``[]`` for a deployment with no
     catalog -- the agent registry surfaces that as a fail-fast (UDR-0094 D1).
 
     This list is PRESENTATION ORDER. It does not encode the default model -- ask
@@ -62,7 +60,7 @@ def resolve_default_model() -> str:
     UDR-0093 D2. Presentation order is the operator's (UDR-0093 D1), so position
     no longer implies default and reading it positionally would silently promote
     whichever model happens to be listed first. The default is asked of the
-    catalog explicitly. Returns ``""`` for a non-demo deployment with no catalog
+    catalog explicitly. Returns ``""`` for a deployment with no catalog
     (UDR-0094 D1).
     """
     catalog = models_catalog.active_catalog()
@@ -223,7 +221,7 @@ def get_max_context_tokens(model: str | None = None) -> int:
     single backend constant ``DEFAULT_CONTEXT_WINDOW`` (UDR-0094 D5, replacing the
     removed ``MODEL_MAX_CONTEXT_TOKENS`` env config). ``model=None`` resolves to
     the catalog default offering. Returns the default constant when no catalog is
-    active (non-demo no-catalog is a fail-fast elsewhere; this stays non-raising).
+    active (no catalog is a fail-fast elsewhere; this stays non-raising).
     """
     catalog = models_catalog.active_catalog()
     if catalog is not None:

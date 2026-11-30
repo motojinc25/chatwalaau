@@ -5,7 +5,7 @@ session file (UDR-0215 D1); no MAF Workflow, GroupChat or checkpoint is involved
 
 - ``schema``       -- the run record and the message field (CTR-0271)
 - ``participants`` -- role presets, seat resolution, context building, the moderator (CTR-0275)
-- ``speakers``     -- one model turn: the provider client, or scripted replies (CTR-0275)
+- ``speakers``     -- one model turn through the provider client (CTR-0275)
 - ``controller``   -- transitions, lease, budget, persistence, the phase runner (CTR-0274)
 - ``router``       -- ``/api/discussions`` and the phase stream (CTR-0272 / CTR-0273)
 - ``selection``    -- who speaks in a round in the decision mode (CTR-0274, PRP-0235)

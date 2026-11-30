@@ -56,13 +56,7 @@ def register_workflows(app: FastAPI) -> None:
 
     # ---- Authoring (CTR-0183) -- registered BEFORE the /{id} catch-all ----
     def _require_writable() -> None:
-        from app.demo import is_demo_mode
-
         directory, writable = authoring.authoring_status()
-        if is_demo_mode():
-            raise HTTPException(
-                status_code=409, detail={"error": "read_only", "message": "Authoring is disabled in demo mode."}
-            )
         if directory is None:
             raise HTTPException(
                 status_code=403,
@@ -76,11 +70,9 @@ def register_workflows(app: FastAPI) -> None:
 
     @router.get("/authoring/status", dependencies=[Depends(verify_api_key)])
     async def authoring_status_endpoint() -> dict:
-        from app.demo import is_demo_mode
-
         directory, writable = authoring.authoring_status()
         return {
-            "available": directory is not None and not is_demo_mode(),
+            "available": directory is not None,
             "writable": writable,
             "workflows_dir": str(directory or ""),
         }

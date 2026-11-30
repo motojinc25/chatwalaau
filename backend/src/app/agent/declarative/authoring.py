@@ -51,13 +51,10 @@ def authoring_status() -> tuple[Path | None, bool]:
     """Return (agents_dir, writable). Creates the dir if the parent allows it.
 
     Authoring is available only when ``DECLARATIVE_AGENTS_DIR`` is set to a WRITABLE
-    directory (UDR-0100 D5); otherwise the surface is read-only. DEMO_MODE is treated
-    as read-only regardless (a public deploy must not accept agent writes).
+    directory (UDR-0100 D5); otherwise the surface is read-only.
     """
-    from app.demo import is_demo_mode
-
     directory = _configured_dir()
-    if directory is None or is_demo_mode():
+    if directory is None:
         return directory, False
     try:
         directory.mkdir(parents=True, exist_ok=True)

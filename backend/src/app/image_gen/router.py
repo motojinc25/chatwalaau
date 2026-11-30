@@ -116,16 +116,10 @@ def _result_text(payload: dict) -> str:
 
 @router.post("/edit", dependencies=[Depends(verify_api_key)])
 async def edit_image_direct(req: ImageEditRequest) -> dict:
-    """Run one editor edit and persist it as a chat turn (CTR-0053 v2).
-
-    DEMO_MODE (PRP-0066 / UDR-0041 D3) returns the bundled "edited" placeholder and
-    persists the same turn, so the editor flow is exercised end to end.
-    """
-    from app.demo import is_demo_mode
-
+    """Run one editor edit and persist it as a chat turn (CTR-0053 v2)."""
     # PRP-0114 / UDR-0095 D1/D2: image generation is configured SOLELY by a catalog
-    # ``image`` offering (non-demo). Absent -> refuse with an actionable message.
-    if not is_demo_mode() and models_catalog.image_config() is None:
+    # ``image`` offering. Absent -> refuse with an actionable message.
+    if models_catalog.image_config() is None:
         raise HTTPException(
             status_code=503,
             detail=(
@@ -154,17 +148,6 @@ async def edit_image_direct(req: ImageEditRequest) -> dict:
     prompt = compose_edit_prompt(intent)
     n = clamp_n(req.n)
     tool_call_id = f"edit_{uuid.uuid4().hex[:12]}"
-
-    if is_demo_mode():
-        from app.demo.image_gen import demo_mask_edit_sync
-
-        payload = await asyncio.to_thread(
-            demo_mask_edit_sync, prompt=prompt, thread_id=req.thread_id, n=n, inputs=ordered
-        )
-        payload["prompt"] = prompt
-        result_json = json.dumps(payload)
-        await _persist_turn(req, tool_call_id, result_json, _result_text(payload))
-        return {**payload, "tool_call_id": tool_call_id}
 
     async def reject(detail: str) -> HTTPException:
         # A rejected edit still persists the user's turn, with the reason as the answer.

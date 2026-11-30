@@ -23,9 +23,7 @@ so a new ``model_offerings.jsonc`` takes effect without a restart (UDR-0090 D2):
                                          server runs is picked up).
 
 All endpoints are gated by CTR-0083 (``verify_api_key``); loopback bypass keeps
-localhost-first development zero-config (UDR-0090 D6, matching CTR-0143). Under
-DEMO_MODE the catalog is ignored for routing (UDR-0087 D10); the mutating
-endpoints refuse with 409 and the GUI renders read-only (UDR-0090 D7).
+localhost-first development zero-config (UDR-0090 D6, matching CTR-0143).
 """
 
 from __future__ import annotations
@@ -38,7 +36,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import models_catalog
 from app.auth import verify_api_key
-from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -78,16 +75,6 @@ def register_model_offerings(app: FastAPI, *, agent_registry) -> None:
     and shared by reference with the AG-UI / OpenAI-API surfaces (UDR-0090 D2).
     """
 
-    def _guard_demo() -> None:
-        if settings.demo_mode:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "demo_mode",
-                    "message": "The Model Offering Catalog is disabled under DEMO_MODE.",
-                },
-            )
-
     async def _hot_reload() -> None:
         # Local import avoids a module-level import cycle
         # (agent_factory -> ... -> app.models_catalog consumers).
@@ -112,7 +99,7 @@ def register_model_offerings(app: FastAPI, *, agent_registry) -> None:
 
         Lets the settings UI validate ``${VAR}`` / ``api_key_env`` references in
         real time -- against names that are not yet saved to the file -- without
-        ever revealing a value. Read-only, so it is allowed under DEMO_MODE.
+        ever revealing a value.
         """
         names = [n.strip() for n in body.names if isinstance(n, str) and n.strip()][:200]
         return models_catalog.detect_env(names)
@@ -125,7 +112,6 @@ def register_model_offerings(app: FastAPI, *, agent_registry) -> None:
         restores the prior file and rebuilds the prior agents -> 500, so the apply
         is all-or-nothing (D2).
         """
-        _guard_demo()
 
         path = models_catalog.catalog_path()
         if path is None:
@@ -171,7 +157,6 @@ def register_model_offerings(app: FastAPI, *, agent_registry) -> None:
     @router.post("/reload", dependencies=[Depends(verify_api_key)])
     async def reload_model_offerings() -> dict:
         """Re-read the catalog file from disk and rebuild so on-disk changes apply."""
-        _guard_demo()
         try:
             await _hot_reload()
         except Exception:

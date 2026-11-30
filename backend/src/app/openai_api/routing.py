@@ -145,18 +145,13 @@ def _top(answer: dict[str, Any]) -> tuple[str | None, float | None]:
 
 
 async def _ask(state: str, questions: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], str, dict[str, Any]]:
-    """``(answer, offering_id, usage)`` or raise. DEMO_MODE answers with the tool's placeholder."""
+    """``(answer, offering_id, usage)`` or raise."""
     from app.decision import client, schema
-    from app.decision.tools import _demo_answers, build_result
-    from app.demo import is_demo_mode
+    from app.decision.tools import build_result
 
     normalized, problems = schema.validate_request(state, questions, schema.DecisionLimits.from_settings())
     if problems:
         raise client.DecisionError("invalid_questions", "; ".join(problems))
-    if is_demo_mode():
-        data = {"model": "microsoft-decision-1 (demo)", "answers": _demo_answers(state, normalized)}
-        result, usage = build_result(data, normalized, "demo")
-        return result["answers"][QUESTION_NAME], "demo", {}
     target = client.resolve_target()
     if target is None:
         raise client.DecisionError("decision_unavailable", "no decision offering is registered")
@@ -172,8 +167,6 @@ async def _ask(state: str, questions: dict[str, dict[str, Any]]) -> tuple[dict[s
 
 def _record(offering_id: str, usage: dict[str, Any], ticket: Ticket | None) -> None:
     """One helper ledger record per key, and the tokens on the request's ticket (D9)."""
-    if offering_id == "demo":
-        return
     input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
     if ticket is not None:
         ticket.add_tokens(input_tokens, output_tokens)

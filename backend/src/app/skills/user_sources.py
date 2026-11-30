@@ -6,8 +6,8 @@ update and removal from it runs through the same checks as the curated table
 catalog ids. An added source is always ``unverified`` (UDR-0247 D3).
 
 Every function here is reached only through ``verify_key_admin`` routes, and each
-one re-checks the write switches itself: demo mode and ``skill_install_enabled``
-first, then ``skill_url_sources_enabled``.
+one re-checks the write switches itself: ``skill_install_enabled`` first, then
+``skill_url_sources_enabled``.
 """
 
 from __future__ import annotations

@@ -7,12 +7,12 @@ any other tool error.
 
 Per call, in order:
 
-1. H7 -- the run came from a loopback peer through the AG-UI endpoint (a run that
+1. H6 -- the run came from a loopback peer through the AG-UI endpoint (a run that
    never called ``state.begin_run`` gets ``origin_not_local``);
-2. H1-H6 still hold (``unavailable`` otherwise);
+2. H1-H5 still hold (``unavailable`` otherwise);
 3. the run has not been aborted (the latch, D11);
 4. the per-turn cycle cap (``cycle_limit``, D9);
-5. the desktop holder (``busy``, D6), then H8 (``desktop_locked``).
+5. the desktop holder (``busy``, D6), then H7 (``desktop_locked``).
 
 The work runs on the desktop worker; a ``CancelledError`` here (the Stop button) sets
 the abort event so the worker stops at its next check. Each call writes one trace

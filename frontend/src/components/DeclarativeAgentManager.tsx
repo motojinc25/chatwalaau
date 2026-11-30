@@ -400,8 +400,7 @@ export function DeclarativeAgentManager() {
     !current.error &&
     !hasWarnings &&
     !isCurrentActive &&
-    // A harness agent must be runnable (blocking warnings already excluded above;
-    // this is the DEMO_MODE read-only case, UDR-0119 D7).
+    // A harness agent must be runnable (the server's verdict, UDR-0119 D7).
     (current.kind !== 'Harness' || current.runnable !== false)
 
   return (
@@ -579,11 +578,6 @@ export function DeclarativeAgentManager() {
                             )}
                           </p>
                         </div>
-                      )}
-                      {current.kind === 'Harness' && current.runnable === false && !hasWarnings && current.loaded && (
-                        <p className="mb-3 text-[11px] text-amber-700 dark:text-amber-400">
-                          Read-only here: harness agents are not runnable in demo mode.
-                        </p>
                       )}
 
                       {/* Built-in agent configuration (PRP-0184, CTR-0144, UDR-0166

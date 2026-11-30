@@ -10,9 +10,8 @@ expressed as SEVERAL offerings sharing an ``endpoint`` / ``base_url`` -- no new
 provider class is needed (UDR-0087 D5).
 
 Chat-model routing (PRP-0113, UDR-0094 D1): the catalog is the SOLE routing
-source for a non-demo deployment. The legacy per-provider ``*_MODELS`` env
-namespaces have been REMOVED -- there is no env-namespace fallback lane. A
-non-demo runtime with no chat offering does NOT crash: the server boots with an
+source. The legacy per-provider ``*_MODELS`` env namespaces have been REMOVED --
+there is no env-namespace fallback lane. A runtime with no chat offering does NOT crash: the server boots with an
 empty agent registry and a WARNING (``app.agui.agent_registry``) and surfaces the
 actionable error only when a chat model is actually requested. ``active_catalog()``
 itself returns ``None`` (no file present) without raising so read-only callers
@@ -20,15 +19,10 @@ stay safe.
 
 - File PRESENT  -> the CATALOG lane. The offerings are the single source of
   truth for model routing.
-- File ABSENT (non-demo) -> ``active_catalog()`` returns ``None``; there is no
+- File ABSENT -> ``active_catalog()`` returns ``None``; there is no
   chat model, the agent registry boots empty with a warning, and chat errors with
   guidance on use (UDR-0094 D1). The optional embeddings / image offering lanes
   (CTR-0075 / CTR-0049) simply stay on their retained env configuration.
-
-DEMO_MODE is orthogonal (UDR-0094 D3): ``active_catalog()`` returns ``None``
-when ``DEMO_MODE=true`` so the demo short-circuit in the agent registry
-(UDR-0041 / UDR-0045 D7) routes through ``DEMO_MODELS`` and the catalog is never
-consulted for a demo deployment (UDR-0087 D10).
 
 Secrets are NEVER written in the file: an offering references an environment
 variable by NAME (``api_key_env`` inline or via a named ``auth_profiles``
@@ -960,9 +954,7 @@ _active: Any = _UNSET
 def active_catalog() -> Catalog | None:
     """Return the active :class:`Catalog`, or None when no catalog is present.
 
-    Returns None when DEMO_MODE is on (the catalog is ignored for a demo
-    deployment, UDR-0087 D10) or when no catalog file is present. A non-demo
-    deployment with no catalog file has NO chat model: the agent registry boots
+    Returns None when no catalog file is present. A deployment with no catalog file has NO chat model: the agent registry boots
     empty with a warning and chat errors with guidance on use (PRP-0113,
     UDR-0094 D1); this function does not raise so read-only callers stay safe.
     Resolved once and cached.
@@ -971,16 +963,9 @@ def active_catalog() -> Catalog | None:
     if _active is not _UNSET:
         return _active
 
-    if settings.demo_mode:
-        # DEMO_MODE is orthogonal: routing comes from DEMO_MODELS and the catalog
-        # is never consulted (UDR-0087 D10 / UDR-0094 D3).
-        logger.info("Model routing source: DEMO_MODE (in-process demo models; catalog ignored)")
-        _active = None
-        return None
-
     path = _catalog_path()
     if path is None or not path.is_file():
-        # No catalog present. Non-demo: there is no chat model; the agent registry
+        # No catalog present: there is no chat model; the agent registry
         # boots empty with a warning and chat errors with guidance on use
         # (UDR-0094 D1). The optional embeddings / image offering lanes stay on
         # their retained env configuration.
@@ -1079,20 +1064,11 @@ def resolve_task_model(role: str, session_model: str | None = None) -> str:
     correct provider by construction, eliminating the silent azure-openai default
     the free-form ``*_MODEL`` env strings were exposed to (UDR-0096 D2).
 
-    DEMO_MODE is orthogonal (D9): the catalog (and roles) is ignored; resolution
-    falls to the session model, then the first demo model. A role that names a
+    A role that names a
     missing / non-chat offering degrades to unset (warned once at load, D5). The
     single resolution seam, replacing the five duplicated ``_default_model()``
     helpers (D4).
     """
-    if settings.demo_mode:
-        if session_model:
-            return session_model
-        from app.demo import resolve_demo_models
-
-        models = resolve_demo_models()
-        return models[0] if models else "chatwalaau-demo"
-
     catalog = active_catalog()
     if catalog is not None:
         bound = catalog.role_binding(role)
@@ -1147,10 +1123,8 @@ def embedding_config() -> ResolvedModelConfig | None:
     """Resolved config for the single embeddings offering, or None.
 
     Consumed by the RAG embedder (CTR-0075) as the SOLE source of the embedding
-    model identity for a non-demo deployment (PRP-0114, UDR-0095 D1). None means no
-    catalog / no embeddings offering: the consumer then degrades gracefully (RAG
-    unavailable) except under DEMO_MODE, where DemoEmbedder is used regardless
-    (UDR-0095 D4). ``api_version`` defaults to ``DEFAULT_EMBEDDING_API_VERSION`` and
+    model identity (PRP-0114, UDR-0095 D1). None means no catalog / no embeddings
+    offering: the consumer then degrades gracefully (RAG unavailable). ``api_version`` defaults to ``DEFAULT_EMBEDDING_API_VERSION`` and
     ``endpoint`` to the shared ``AZURE_OPENAI_ENDPOINT`` when the offering omits them.
     """
     catalog = active_catalog()
@@ -1163,10 +1137,9 @@ def image_config() -> ResolvedModelConfig | None:
     """Resolved config for the single image offering, or None.
 
     Consumed by image generation (CTR-0049) as the SOLE source of the image model
-    identity for a non-demo deployment (PRP-0114, UDR-0095 D1). None means no
-    catalog / no image offering: the tools are then not registered (graceful) and
-    the mask-edit endpoint (CTR-0053) refuses -- except under DEMO_MODE, which uses
-    the demo image tools regardless (UDR-0095 D4). ``api_version`` defaults to
+    identity (PRP-0114, UDR-0095 D1). None means no catalog / no image offering:
+    the tools are then not registered (graceful) and the mask-edit endpoint
+    (CTR-0053) refuses. ``api_version`` defaults to
     ``DEFAULT_IMAGE_API_VERSION`` and ``endpoint`` to the shared
     ``AZURE_OPENAI_ENDPOINT`` when the offering omits them. Image generation stays on
     the dedicated Azure Images API (UDR-0045 D7 preserved).
@@ -1181,7 +1154,7 @@ def decision_config() -> ResolvedModelConfig | None:
     """Resolved config for the single decision (Microsoft-Decision-1) offering, or None.
 
     PRP-0219 (UDR-0201 D1 / D3): the ``decision_evaluate`` tool exists only when the
-    catalog registers a decision offering (or DEMO_MODE) -- there is no environment gate.
+    catalog registers a decision offering -- there is no environment gate.
     ``deployment`` is the Foundry deployment name sent as the request's ``model``;
     ``endpoint`` falls back to the shared ``AZURE_OPENAI_ENDPOINT`` and ``api_key`` to the
     shared Azure credential lane (``app.azure_credential``) when the offering omits them.
@@ -1437,11 +1410,10 @@ def catalog_status() -> dict[str, Any]:
     """Non-raising snapshot for the management API (CTR-0175 GET).
 
     Returns the RAW on-disk catalog (or an empty shell), whether the catalog lane
-    is in effect, DEMO_MODE, a best-effort validity check, the resolved path, and
+    is in effect, a best-effort validity check, the resolved path, and
     ``env_status`` booleans for every referenced variable NAME. Never raises and
     never returns secret values (UDR-0090 D4).
     """
-    demo = bool(settings.demo_mode)
     path = _catalog_path()
     present = path is not None and path.is_file()
     data: dict[str, Any] = {"offerings": [], "auth_profiles": {}}
@@ -1463,8 +1435,7 @@ def catalog_status() -> dict[str, Any]:
                 errors.append(str(exc))
     names = referenced_env_names(data) if present else []
     return {
-        "active": bool(present and not demo),
-        "demo_mode": demo,
+        "active": bool(present),
         "present": bool(present),
         "path": str(path) if path is not None else None,
         "valid": valid,

@@ -388,11 +388,8 @@ def _harness_default_options(spec: HarnessAgentSpec) -> dict[str, Any] | None:
     ``None`` is returned when nothing applies, preserving the pre-PRP-0184 shape for a
     bare Anthropic-family offering.
     """
-    from app.demo import is_demo_mode
-
     options: dict[str, Any] = {}
-    if not is_demo_mode():
-        options.update(providers.build_model_options(spec.model_id, {"effort": spec.effort} if spec.effort else None))
+    options.update(providers.build_model_options(spec.model_id, {"effort": spec.effort} if spec.effort else None))
     if providers.stores_responses_server_side(spec.model_id):
         options["store"] = False
     return options or None
@@ -474,14 +471,9 @@ def build_harness_runtime(
     (``app.coding.folders.resolve_project_root``, UDR-0225 D2); None means the workspace
     root. Ignored when CODING_WORKSPACE_DIR is unset.
 
-    Raises :class:`HarnessAgentError` for a spec with blocking warnings, an
-    unbuildable client, or DEMO_MODE (UDR-0119 D7/D8). Never returns a
-    partially wired agent.
+    Raises :class:`HarnessAgentError` for a spec with blocking warnings or an
+    unbuildable client (UDR-0119 D8). Never returns a partially wired agent.
     """
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        raise HarnessAgentError("Harness agents are not runnable in demo mode.")
     if spec.warnings:
         raise HarnessAgentError(
             "This harness agent cannot run until its warnings are resolved: " + "; ".join(spec.warnings)

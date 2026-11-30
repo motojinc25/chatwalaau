@@ -26,7 +26,6 @@ from app.agent.capability_guidance import ToolGuidance
 from app.agent.compaction import resolve_compaction_strategy
 from app.agui.agent_registry import AgentRegistry
 from app.core.config import settings
-from app.demo import is_demo_mode
 from app.mcp.lifecycle import get_mcp_tools, get_server_tool_names
 from app.mcp.overrides import get_override_store
 from app.mcp_apps.manager import app_only_tool_names
@@ -231,14 +230,13 @@ def _build_tools_and_instructions(
 
     # RAG Search tool (CTR-0077, PRP-0037) -- excluded when include_rag=False.
     # PRP-0114 / UDR-0095 D1/D2/D4: the query embedder is configured SOLELY by a
-    # catalog `embeddings` offering (non-demo). rag_search is registered only when
-    # CHROMA_DIR is set AND (an embeddings offering exists OR DEMO_MODE). CHROMA_DIR
-    # set but no offering (non-demo) -> not registered (graceful); a startup advisory
-    # (app.main) names the fix.
+    # catalog `embeddings` offering. rag_search is registered only when CHROMA_DIR is
+    # set AND an embeddings offering exists. CHROMA_DIR set but no offering -> not
+    # registered (graceful); a startup advisory (app.main) names the fix.
     if (
         include_rag
         and settings.chroma_dir
-        and (models_catalog.embedding_config() is not None or is_demo_mode())
+        and models_catalog.embedding_config() is not None
         and _fn_ok("rag_search")
         and (_knowledge is None or _knowledge.rag_collections)
     ):
@@ -285,12 +283,11 @@ def _build_tools_and_instructions(
 
     # Conditionally register image generation tools (CTR-0050, PRP-0027).
     # PRP-0114 / UDR-0095 D1/D2/D4: image generation is configured SOLELY by a
-    # catalog `image` offering (non-demo). The tools are registered when such an
-    # offering exists OR in DEMO_MODE (which routes to the demo image lane and needs
-    # no offering). No offering (non-demo) -> not registered (graceful); a startup
-    # advisory (app.main) surfaces a leftover IMAGE_DEPLOYMENT_NAME.
+    # catalog `image` offering. The tools are registered when such an offering exists.
+    # No offering -> not registered (graceful); a startup advisory (app.main) surfaces
+    # a leftover IMAGE_DEPLOYMENT_NAME.
     _image_offering = models_catalog.image_config()
-    if _image_offering is not None or is_demo_mode():
+    if _image_offering is not None:
         from app.image_gen.tools import image_edit, image_generate
 
         image_tools = [t for t in (image_generate, image_edit) if _fn_ok(t.__name__)]
@@ -318,18 +315,13 @@ def _build_tools_and_instructions(
                     "or file commands for it.",
                 )
             )
-            logger.info(
-                "Image generation tools enabled (deployment=%s, demo=%s)",
-                (_image_offering.deployment if _image_offering is not None else "<demo>"),
-                is_demo_mode(),
-            )
+            logger.info("Image generation tools enabled (deployment=%s)", _image_offering.deployment)
 
     # Typed decisions (CTR-0248, PRP-0219, UDR-0201 D3 / D10). Registered exactly when
-    # the catalog has a `decision` offering (Microsoft-Decision-1) or in DEMO_MODE (a
-    # deterministic placeholder). No `.env` gate and no capability key: any chat model
-    # may call it.
+    # the catalog has a `decision` offering (Microsoft-Decision-1). No `.env` gate and no
+    # capability key: any chat model may call it.
     _decision_offering = models_catalog.decision_config()
-    if _decision_offering is not None or is_demo_mode():
+    if _decision_offering is not None:
         from app.decision.tools import decision_evaluate
 
         if _fn_ok(decision_evaluate.__name__):
@@ -350,11 +342,7 @@ def _build_tools_and_instructions(
                     "mean instead of repeating every number.",
                 )
             )
-            logger.info(
-                "Decision tool enabled (deployment=%s, demo=%s)",
-                (_decision_offering.deployment if _decision_offering is not None else "<demo>"),
-                is_demo_mode(),
-            )
+            logger.info("Decision tool enabled (deployment=%s)", _decision_offering.deployment)
 
     # MCP tools (CTR-0060, PRP-0031) -- excluded when include_mcp=False.
     # PRP-0086 / UDR-0064: the active MCP tool set is gated at runtime by the
@@ -465,11 +453,7 @@ def _build_tools_and_instructions(
     # shared agent only when PIPELINE_ENABLED so the LLM can submit data-processing jobs
     # (rag-ingest). Replaces the former batch MCP tools; writes through the same engine +
     # store as the REST API (CTR-0146). Curated job types, no shell.
-    # NOT registered under DEMO_MODE (PRP-0138 / UDR-0122): the tool is the SECOND write
-    # path into the pipeline, and closing only the REST endpoint would leave "ingest this
-    # PDF for me" working in chat. A capability is closed at the API AND at tool
-    # registration, never at the UI alone (the same rule UDR-0161 D4 makes general).
-    if settings.pipeline_enabled and not is_demo_mode() and _fn_ok("manage_pipeline"):
+    if settings.pipeline_enabled and _fn_ok("manage_pipeline"):
         from app.pipeline.tool import PIPELINE_TOOL_INSTRUCTION, manage_pipeline
 
         tools.append(manage_pipeline)
@@ -551,7 +535,7 @@ def _build_tools_and_instructions(
     # like hosted web search: attached here for every consumer of this chokepoint
     # (Prompt lane, workflow nodes, and every lane served by the AgentRegistry),
     # regardless of the tool_allowlist. The provider decides PER RUN (D5) -- App
-    # Setting codeact_enabled, DEMO_MODE -- so it injects nothing while off and needs no
+    # Setting codeact_enabled -- so it injects nothing while off and needs no
     # rebuild when turned on; subset_for_model() removes it for an offering that
     # withholds `code_act`.
     from app.agent.codeact.provider import create_codeact_provider

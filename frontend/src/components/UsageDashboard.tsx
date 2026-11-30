@@ -276,9 +276,6 @@ export function UsageDashboard({ open, onOpenChange, onOpenChat }: UsageDashboar
                 {summary && summary.totals.records === 0 && !models.loading ? (
                   <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
                     No usage recorded in this range.
-                    <p className="mt-1 text-[11px]">
-                      Demo mode records nothing, because its token counts are synthetic.
-                    </p>
                   </div>
                 ) : summary ? (
                   <UsageKpis totals={summary.totals} models={summary.groups} outcomes={outcomes.data?.groups ?? []} />

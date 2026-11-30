@@ -129,7 +129,6 @@ export function TableImportDialog(props: {
   /** The Data view's selected class (the default target class). */
   defaultClass: string | null
   graphName: (g: GraphTerm) => string
-  readOnly: boolean
   onClose: () => void
   onApply: (preview: TablePreview, mapping: TableMapping) => void
 }) {
@@ -511,7 +510,7 @@ export function TableImportDialog(props: {
                     <Download className="mr-1 h-3.5 w-3.5" /> Download mapping
                   </Button>
                 )}
-                {mapping && !props.readOnly && (
+                {mapping && (
                   <>
                     <input
                       className="h-7 w-40 rounded border px-1"
@@ -530,7 +529,7 @@ export function TableImportDialog(props: {
                     </Button>
                   </>
                 )}
-                {saved.length > 0 && !props.readOnly && (
+                {saved.length > 0 && (
                   <select
                     className="h-7 rounded border px-1"
                     aria-label="Delete a saved mapping"

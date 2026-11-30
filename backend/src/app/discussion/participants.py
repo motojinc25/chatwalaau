@@ -92,11 +92,6 @@ def preset_catalog() -> list[dict[str, str]]:
 
 
 def configured_models() -> list[str]:
-    from app.demo import resolve_demo_models
-    from app.discussion.speakers import use_scripted_replies
-
-    if use_scripted_replies():
-        return list(resolve_demo_models()) or ["chatwalaau-demo"]
     from app import providers
 
     return [model for model, _ in providers.resolve_models()]
@@ -107,10 +102,6 @@ def default_model() -> str:
     models = configured_models()
     if not models:
         raise SeatError("no chat model is configured")
-    from app.discussion.speakers import use_scripted_replies
-
-    if use_scripted_replies():
-        return models[0]
     from app import providers
     from app.agent.declarative.loader import core_spec
 

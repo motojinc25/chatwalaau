@@ -763,7 +763,6 @@ function ShaclSettingsDialog(props: {
   graphs: GraphTerm[]
   graphName: (g: GraphTerm) => string
   status: string
-  readOnly: boolean
   onClose: () => void
   onSaved: () => Promise<void>
 }) {
@@ -832,7 +831,6 @@ function ShaclSettingsDialog(props: {
                 <input
                   type="checkbox"
                   checked={graphs.includes(value)}
-                  disabled={props.readOnly}
                   onChange={(e) => setGraphs((list) => toggle(list, value, e.target.checked))}
                 />
                 <span className="truncate" title={value}>
@@ -846,11 +844,10 @@ function ShaclSettingsDialog(props: {
                 placeholder="New shapes graph IRI, e.g. https://example.org/g/shapes"
                 aria-label="New shapes graph IRI"
                 value={newGraph}
-                disabled={props.readOnly}
                 onChange={(e) => setNewGraph(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && addGraph()}
               />
-              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={addGraph} disabled={props.readOnly}>
+              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={addGraph}>
                 Add
               </Button>
             </div>
@@ -865,7 +862,7 @@ function ShaclSettingsDialog(props: {
                     <input
                       type="checkbox"
                       checked={ontologies.includes(entry.id)}
-                      disabled={props.readOnly || (!ontologies.includes(entry.id) && ontologies.length >= 10)}
+                      disabled={!ontologies.includes(entry.id) && ontologies.length >= 10}
                       onChange={(e) => setOntologies((list) => toggle(list, entry.id, e.target.checked))}
                     />
                     <span className="truncate">{entry.name}</span>
@@ -878,7 +875,6 @@ function ShaclSettingsDialog(props: {
             <select
               className="h-7 rounded border px-1 text-xs"
               value={inference}
-              disabled={props.readOnly}
               onChange={(e) => setInference(e.target.value as ShaclSettings['inference'])}>
               <option value="none">None (stated statements)</option>
               <option value="rdfs">RDFS</option>
@@ -886,13 +882,7 @@ function ShaclSettingsDialog(props: {
             </select>
           </label>
           <label className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={strict}
-              disabled={props.readOnly}
-              onChange={(e) => setStrict(e.target.checked)}
-            />
+            <input type="checkbox" className="mt-0.5" checked={strict} onChange={(e) => setStrict(e.target.checked)} />
             <span>
               <span className="font-medium text-zinc-700">Strict mode</span> -- a save with SHACL violations is refused
               (you can still save anyway). File imports and restores are never refused.
@@ -904,7 +894,7 @@ function ShaclSettingsDialog(props: {
           <Button
             variant="ghost"
             onClick={() => void send(null)}
-            disabled={busy || props.readOnly || !props.settings}
+            disabled={busy || !props.settings}
             title="Remove the validation settings of this ontology">
             Turn off
           </Button>
@@ -914,7 +904,7 @@ function ShaclSettingsDialog(props: {
             </Button>
             <Button
               onClick={() => void send({ shapes_graphs: graphs, shapes_ontologies: ontologies, inference, strict })}
-              disabled={busy || props.readOnly}>
+              disabled={busy}>
               {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
               Save settings
             </Button>
@@ -1292,7 +1282,6 @@ function GraphScopeControl(props: {
   scope: GraphScope
   onScopeChange: (scope: GraphScope) => void
   onNewGraph: () => void
-  readOnly: boolean
   disabled: boolean
 }) {
   const iconButton = 'h-7 w-7 text-zinc-600'
@@ -1323,7 +1312,7 @@ function GraphScopeControl(props: {
           {props.graphName(g)}
         </option>
       ))}
-      {!props.readOnly && <option value="+">New graph...</option>}
+      <option value="+">New graph...</option>
     </select>
   ) : (
     <Button
@@ -1331,7 +1320,7 @@ function GraphScopeControl(props: {
       size="icon"
       className={iconButton}
       onClick={props.onNewGraph}
-      disabled={props.disabled || props.readOnly}
+      disabled={props.disabled}
       aria-label="Add a named graph"
       title="Add a named graph (the ontology becomes a dataset, saved as TriG)">
       <Layers className="h-4 w-4" />
@@ -1351,7 +1340,6 @@ function CanvasToolbar(props: {
   scope: GraphScope
   onScopeChange: (scope: GraphScope) => void
   onNewGraph: () => void
-  readOnly: boolean
   /** What a drag between two entities creates (UDR-0185 D3). */
   linkMode: LinkMode
   onLinkModeChange: (mode: LinkMode) => void
@@ -1395,7 +1383,7 @@ function CanvasToolbar(props: {
         aria-label="Link"
         title="What dragging from one entity to another creates: a relationship, or an 'is a' (rdfs:subClassOf) link from the subclass to the superclass"
         value={props.linkMode}
-        disabled={props.disabled || props.readOnly}
+        disabled={props.disabled}
         onChange={(e) => props.onLinkModeChange(e.target.value as LinkMode)}>
         <option value="relationship">Link: Relationship</option>
         <option value="isa">Link: Is a</option>
@@ -1672,10 +1660,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
 
   // Unsaved-changes confirmation: the action to run once the user discards.
   const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null)
-  // Advertised by GET /api/ontology/catalog (PRP-0139 / UDR-0122 D4). Derived from
-  // the server payload, never inferred client-side, so the notice cannot claim a
-  // restriction the backend is not enforcing.
-  const [demoBlocked, setDemoBlocked] = useState(false)
   // PRP-0218 (UDR-0200 D10): the IRI base new ontologies are named under (App Settings).
   const [iriBase, setIriBase] = useState(DEFAULT_IRI_BASE)
   const [iriBaseIsDefault, setIriBaseIsDefault] = useState(true)
@@ -1687,7 +1671,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
       if (!res.ok) throw new Error('Failed to load the ontology catalog')
       const data = await res.json()
       setCatalog((data.ontologies ?? []) as CatalogEntry[])
-      setDemoBlocked(data.demo_mode === true)
       setIriBase(typeof data.iri_base === 'string' ? data.iri_base : DEFAULT_IRI_BASE)
       setIriBaseIsDefault(data.iri_base_is_default !== false)
     } catch (err) {
@@ -1830,11 +1813,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         }),
       })
       if (!res.ok) {
-        const refused = await demoRefusal(res)
-        if (refused) {
-          setDemoBlocked(true)
-          throw new Error(refused)
-        }
         const body = await res.json().catch(() => null)
         const detail = body?.detail
         if (res.status === 409 && detail?.error === 'stale_conflict') {
@@ -1890,11 +1868,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
           body: JSON.stringify({ ...toPayload(model), revision, ...(override ? { shacl_override: true } : {}) }),
         })
         if (!res.ok) {
-          const refused = await demoRefusal(res)
-          if (refused) {
-            setDemoBlocked(true)
-            throw new Error(refused)
-          }
           const body = await res.json().catch(() => null)
           const detail = body?.detail
           if (res.status === 409 && detail?.error === 'stale_revision') {
@@ -1949,9 +1922,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         }),
       })
       if (!res.ok) {
-        const refused = await demoRefusal(res)
-        if (refused) setDemoBlocked(true)
-        throw new Error(refused ?? (await namespaceRefusal(res, 'Failed to create the ontology')))
+        throw new Error(await namespaceRefusal(res, 'Failed to create the ontology'))
       }
       const entry = (await res.json()) as CatalogEntry
       setCreateOpen(false)
@@ -1977,7 +1948,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ namespace: payload }),
       })
-      if (!res.ok) return (await demoRefusal(res)) ?? (await namespaceRefusal(res, 'Failed to set the IRI'))
+      if (!res.ok) return await namespaceRefusal(res, 'Failed to set the IRI')
       const entry = (await res.json()) as CatalogEntry & { iri?: OntologyIris; base_iri?: string }
       setRenameTarget((current) =>
         current && current.id === id ? { ...current, namespace: entry.namespace } : current,
@@ -2003,9 +1974,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         body: JSON.stringify({ name: renameName, description: renameDescription }),
       })
       if (!res.ok) {
-        const refused = await demoRefusal(res)
-        if (refused) setDemoBlocked(true)
-        throw new Error(refused ?? 'Failed to rename the ontology')
+        throw new Error('Failed to rename the ontology')
       }
       setRenameTarget(null)
       await fetchCatalog()
@@ -2023,9 +1992,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
     try {
       const res = await fetch(`/api/ontology/catalog/${deleteTarget.id}`, { method: 'DELETE' })
       if (!res.ok) {
-        const refused = await demoRefusal(res)
-        if (refused) setDemoBlocked(true)
-        throw new Error(refused ?? 'Failed to delete the ontology')
+        throw new Error('Failed to delete the ontology')
       }
       if (selectedId === deleteTarget.id) {
         setSelectedId(null)
@@ -2057,11 +2024,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         form.append('file', file)
         const res = await fetch('/api/ontology/import', { method: 'POST', body: form })
         if (!res.ok) {
-          const refused = await demoRefusal(res)
-          if (refused) {
-            setDemoBlocked(true)
-            throw new Error(refused)
-          }
           const body = await res.json().catch(() => null)
           const detail = body?.detail
           // A remote JSON-LD @context is refused, never fetched (UDR-0182 D6).
@@ -3572,15 +3534,14 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
       model,
       prefixes: model.document.prefixes,
       diagnostics,
-      readOnly: demoBlocked,
       onSelectResource: selectResource,
       graphs,
       targetGraph: model.targetGraph ?? null,
-      onAnnotate: demoBlocked ? undefined : requestAnnotate,
+      onAnnotate: requestAnnotate,
       undeclared,
       imported,
     }),
-    [model, diagnostics, demoBlocked, selectResource, graphs, requestAnnotate, undeclared, imported],
+    [model, diagnostics, selectResource, graphs, requestAnnotate, undeclared, imported],
   )
 
   /** Statement list callbacks for one resource (all edits funnel through commitEdits). */
@@ -3658,12 +3619,8 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                 size="sm"
                 className="h-7 text-xs"
                 onClick={() => setMergeOpen(true)}
-                disabled={!selectedId || loading || busy || demoBlocked}
-                title={
-                  demoBlocked
-                    ? 'Disabled in demo mode'
-                    : 'Merge a file or another ontology into this one (added as unsaved changes)'
-                }>
+                disabled={!selectedId || loading || busy}
+                title="Merge a file or another ontology into this one (added as unsaved changes)">
                 <FilePlus2 className="mr-1 h-3.5 w-3.5" /> Merge
               </Button>
               <Button
@@ -3691,12 +3648,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                 title="Prefixes, base and VERSION of this ontology">
                 <Braces className="mr-1 h-3.5 w-3.5" /> Document
               </Button>
-              <Button
-                size="sm"
-                className="h-7"
-                onClick={() => void save()}
-                disabled={!selectedId || !dirty || busy || demoBlocked}
-                title={demoBlocked ? 'Disabled in demo mode' : undefined}>
+              <Button size="sm" className="h-7" onClick={() => void save()} disabled={!selectedId || !dirty || busy}>
                 {saving ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
                 Save
               </Button>
@@ -3735,19 +3687,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
             </div>
           )}
 
-          {/* Demo-mode notice (PRP-0139 / UDR-0122 D2/D4). Reads stay available on
-              purpose -- the feature is shown, not hidden. */}
-          {demoBlocked && (
-            <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-[12px] text-amber-700 dark:text-amber-400">
-              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Demo mode: ontologies are read-only. Creating, importing, renaming, saving and deleting are disabled,
-                because this store is shared by everyone using the demo. Browsing, exporting and running SPARQL still
-                work.
-              </span>
-            </div>
-          )}
-
           <ReactFlowProvider>
             <div className="relative flex min-h-0 flex-1" aria-busy={saving || importing ? true : undefined}>
               <PanelLayout
@@ -3775,7 +3714,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                     }}
                     onDelete={(entry) => setDeleteTarget(entry)}
                     onReorder={(ids) => void reorderCatalog(ids)}
-                    readOnly={demoBlocked}
                   />
                 }
                 center={
@@ -3794,7 +3732,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                         graph={currentShapesGraph}
                         onGraphChange={(g) => setShapesGraphKey(g ? termKey(g) : '')}
                         graphLabel={(g) => (g ? `graph ${graphName(g)}` : 'the default graph (a shapes ontology)')}
-                        readOnly={demoBlocked}
                         base={baseIri || 'https://chatwalaau.com/ontology/local#'}
                         classOptions={[...views.map((v) => v.iri), ...imported.classes]}
                         propertyOptions={[
@@ -3837,7 +3774,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                           scope={graphScope}
                           onScopeChange={changeScope}
                           onNewGraph={() => setNewGraphOpen(true)}
-                          readOnly={demoBlocked}
                           disabled={false}
                         />
                         <span className="ml-2 text-[11px] text-zinc-500">
@@ -3879,9 +3815,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                           })
                         }
                         onImportTable={() => setTableOpen(true)}
-                        importTableDisabled={
-                          demoBlocked ? 'Disabled in demo mode' : loading || busy ? 'Wait for the current action' : null
-                        }
+                        importTableDisabled={loading || busy ? 'Wait for the current action' : null}
                       />
                     </div>
                   ) : (
@@ -3897,7 +3831,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                         scope={graphScope}
                         onScopeChange={changeScope}
                         onNewGraph={() => setNewGraphOpen(true)}
-                        readOnly={demoBlocked}
                         linkMode={linkMode}
                         onLinkModeChange={setLinkMode}
                         showIsa={showIsa}
@@ -4005,7 +3938,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                           target={selection.target}
                           exists={isaEdges.some((e) => e.source === selection.source && e.target === selection.target)}
                           entityLabel={entityLabel}
-                          readOnly={demoBlocked}
                           onSelectEntity={(value) => setSelection({ kind: 'entity', iri: value })}
                           onRemove={() => removeIsa(selection.source, selection.target)}
                         />
@@ -4082,7 +4014,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                         key={selectedId ?? 'none'}
                         ontologyId={selectedId}
                         revision={revision}
-                        readOnly={demoBlocked}
                         formatTerm={(term) => compactTerm(term, model)}
                         guardDirty={guardDirty}
                         onRestored={() => {
@@ -4108,7 +4039,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                         onIgnore={ignoredChecks.ignore}
                         onUnignore={ignoredChecks.unignore}
                         prefixes={model.document.prefixes}
-                        readOnly={demoBlocked || !selectedId}
+                        readOnly={!selectedId}
                         onSelect={selectFindingSubject}
                         onDeclare={requestDeclare}
                         onDeclareAll={(namespace, classes) => setDeclareAll({ namespace, classes })}
@@ -4213,7 +4144,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
       <DeletedOntologiesDialog
         open={trashOpen}
         onOpenChange={setTrashOpen}
-        readOnly={demoBlocked}
         onRestored={(id) => {
           void fetchCatalog()
           guardDirty(() => void loadOntology(id))
@@ -4321,7 +4251,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
           onDiscard={() => void loadOntology(selectedId)}
           defaultClass={dataGroup?.kind === 'class' ? dataGroup.iri : null}
           graphName={graphName}
-          readOnly={demoBlocked}
           onClose={() => setTableOpen(false)}
           onApply={applyTablePreview}
         />
@@ -4346,7 +4275,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
           graphs={graphs}
           graphName={graphName}
           status={shaclSummary}
-          readOnly={demoBlocked}
           onClose={() => setShaclDialogOpen(false)}
           onSaved={async () => {
             await fetchCatalog()
@@ -4445,7 +4373,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                 namespace={renameTarget.namespace}
                 base={iriBase}
                 baseIsDefault={iriBaseIsDefault}
-                readOnly={demoBlocked}
                 onSet={(payload) => setOntologyIri(renameTarget.id, payload)}
               />
             )}
@@ -4472,7 +4399,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         modelImports={modelImports}
         selfIri={header.iri}
         catalog={catalog}
-        readOnly={demoBlocked}
         prefixes={model.document.prefixes}
         tab={importsTab}
         onTabChange={setImportsTab}
@@ -4885,7 +4811,6 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
       <DocumentDialog
         open={documentOpen}
         document={model.document}
-        readOnly={demoBlocked}
         usesRdf12={usesRdf12(model)}
         onCancel={() => setDocumentOpen(false)}
         onApply={(document: OntologyDocument) => {
@@ -4929,24 +4854,6 @@ function PanelLayout(props: { left: React.ReactNode; center: React.ReactNode; ri
   )
 }
 
-/**
- * Recognise the UDR-0122 typed 409 refusal (PRP-0139).
- *
- * The write buttons are already disabled when `demoBlocked` is set, so this path
- * only runs when the guard engages AFTER the modal was opened -- another tab, or
- * an operator flipping DEMO_MODE on a running server. Without it the operator
- * would see the raw slug instead of the notice.
- */
-async function demoRefusal(res: Response): Promise<string | null> {
-  if (res.status !== 409) return null
-  const body = await res
-    .clone()
-    .json()
-    .catch(() => null)
-  const detail = body?.detail
-  return detail?.error === 'demo_mode' ? (detail.message ?? 'Editing is disabled in demo mode.') : null
-}
-
 // ---- Left pane: the catalog ---------------------------------------------------
 
 function CatalogPane(props: {
@@ -4962,11 +4869,10 @@ function CatalogPane(props: {
   onDelete: (entry: CatalogEntry) => void
   /** The catalog ids in the new order (PRP-0213, UDR-0195 D8). */
   onReorder: (ids: string[]) => void
-  readOnly: boolean
 }) {
-  // Drag and drop with a handle, and the keyboard (Space, arrows, Space); off in demo mode
-  // and on a narrow viewport (UDR-0195 D9, the folder-order precedent).
-  const reorderable = useEntryVisible('ontology.listReorder') && !props.readOnly && props.catalog.length > 1
+  // Drag and drop with a handle, and the keyboard (Space, arrows, Space); off on a narrow
+  // viewport (UDR-0195 D9, the folder-order precedent).
+  const reorderable = useEntryVisible('ontology.listReorder') && props.catalog.length > 1
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -4991,9 +4897,8 @@ function CatalogPane(props: {
             size="icon"
             className="h-6 w-6 text-zinc-600"
             onClick={props.onCreate}
-            disabled={props.readOnly}
             aria-label="New ontology"
-            title={props.readOnly ? 'Disabled in demo mode' : 'New ontology'}>
+            title="New ontology">
             <Plus className="h-3.5 w-3.5" />
           </Button>
           <Button
@@ -5001,11 +4906,9 @@ function CatalogPane(props: {
             size="icon"
             className="h-6 w-6 text-zinc-600"
             onClick={props.onImportClick}
-            disabled={props.importing || props.readOnly}
+            disabled={props.importing}
             aria-label="Import RDF file"
-            title={
-              props.readOnly ? 'Disabled in demo mode' : 'Import (Turtle, TriG, N-Triples, N-Quads, RDF/XML, JSON-LD)'
-            }>
+            title="Import (Turtle, TriG, N-Triples, N-Quads, RDF/XML, JSON-LD)">
             {props.importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
           </Button>
           <Button
@@ -5053,7 +4956,6 @@ function CatalogRow(props: {
   onExport: (entry: CatalogEntry) => void
   onRename: (entry: CatalogEntry) => void
   onDelete: (entry: CatalogEntry) => void
-  readOnly: boolean
 }) {
   const { entry } = props
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -5091,7 +4993,6 @@ function CatalogRow(props: {
           variant="ghost"
           size="icon"
           className="h-5 w-5 text-zinc-500"
-          disabled={props.readOnly}
           onClick={() => props.onRename(entry)}
           aria-label={`Rename ${entry.name}`}
           title="Rename">
@@ -5110,7 +5011,6 @@ function CatalogRow(props: {
           variant="ghost"
           size="icon"
           className="h-5 w-5 text-zinc-500 hover:text-red-600"
-          disabled={props.readOnly}
           onClick={() => props.onDelete(entry)}
           aria-label={`Delete ${entry.name}`}
           title="Delete">
@@ -5255,7 +5155,6 @@ function IsaDetail(props: {
   target: string
   exists: boolean
   entityLabel: (iri: string) => string
-  readOnly: boolean
   onSelectEntity: (iri: string) => void
   onRemove: () => void
 }) {
@@ -5277,11 +5176,9 @@ function IsaDetail(props: {
           {entity(props.source)} is a {entity(props.target)}
         </div>
       </div>
-      {!props.readOnly && (
-        <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onRemove}>
-          <Trash2 className="mr-1 h-3 w-3" /> Remove this "is a" link
-        </Button>
-      )}
+      <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onRemove}>
+        <Trash2 className="mr-1 h-3 w-3" /> Remove this "is a" link
+      </Button>
     </div>
   )
 }
@@ -5293,7 +5190,6 @@ function IsaDetail(props: {
  */
 function CharacteristicsBlock(props: {
   resource: Resource
-  readOnly: boolean
   graphName: (g: GraphTerm) => string
   showGraphs: boolean
   onToggle: (characteristic: Characteristic, on: boolean) => void
@@ -5314,7 +5210,6 @@ function CharacteristicsBlock(props: {
               key={c.key}
               type="button"
               aria-pressed={on}
-              disabled={props.readOnly}
               className={cn(
                 'rounded-full border px-2 py-0.5 text-[11px]',
                 on ? 'border-blue-500 bg-blue-50 text-blue-700' : 'text-zinc-500 hover:bg-zinc-50',
@@ -5386,7 +5281,6 @@ function DetailPane(props: {
   onToggleCharacteristic: (propertyIri: string, characteristic: Characteristic, on: boolean) => void
 }) {
   const { entity, model, inspector } = props
-  const readOnly = inspector.readOnly
 
   if (entity) {
     const key = termKey(iriTerm(entity.iri))
@@ -5413,7 +5307,6 @@ function DetailPane(props: {
             className={fieldInput}
             value={displayLiteral(findResource(model, key), RDFS_LABEL)}
             placeholder={localName(entity.iri)}
-            readOnly={readOnly}
             onChange={(e) => props.onSetDisplayed(entity.iri, RDFS_LABEL, e.target.value)}
           />
           <OtherValues model={model} value={entity.iri} predicate={RDFS_LABEL} inspector={inspector} />
@@ -5428,7 +5321,6 @@ function DetailPane(props: {
             value={entity.emoji}
             maxLength={8}
             placeholder="e.g. 🏭"
-            readOnly={readOnly}
             onChange={(e) => props.onSetDisplayed(entity.iri, CW_EMOJI, e.target.value)}
           />
         </div>
@@ -5439,7 +5331,6 @@ function DetailPane(props: {
               <button
                 key={color || 'none'}
                 type="button"
-                disabled={readOnly}
                 className={cn(
                   'h-5 w-5 rounded-full border',
                   entity.color === color && 'ring-2 ring-blue-500 ring-offset-1',
@@ -5461,7 +5352,6 @@ function DetailPane(props: {
             className={fieldInput}
             rows={2}
             value={entity.comment}
-            readOnly={readOnly}
             onChange={(e) => props.onSetDisplayed(entity.iri, RDFS_COMMENT, e.target.value)}
           />
           <OtherValues model={model} value={entity.iri} predicate={RDFS_COMMENT} inspector={inspector} />
@@ -5476,7 +5366,6 @@ function DetailPane(props: {
                   value={displayLiteral(findResource(model, prop.key), RDFS_LABEL)}
                   placeholder={localName(prop.iri)}
                   aria-label="Property name"
-                  readOnly={readOnly}
                   onChange={(e) => props.onSetDisplayed(prop.iri, RDFS_LABEL, e.target.value)}
                 />
                 {prop.rangeIri?.startsWith(XSD) ? (
@@ -5484,7 +5373,6 @@ function DetailPane(props: {
                     className="rounded-md border bg-transparent px-1 py-1.5 text-xs"
                     value={(prop.rangeIri ?? '').slice(XSD.length)}
                     aria-label="Property type"
-                    disabled={readOnly}
                     onChange={(e) => props.onSetFirst(prop.iri, RDFS_RANGE, iriTerm(`${XSD}${e.target.value}`))}>
                     {[...new Set([...XSD_RANGES, (prop.rangeIri ?? '').slice(XSD.length)])].map((range) => (
                       <option key={range} value={range}>
@@ -5523,7 +5411,6 @@ function DetailPane(props: {
                   )}
                   aria-label={`Toggle key attribute for ${prop.label}`}
                   aria-pressed={prop.isKey}
-                  disabled={readOnly}
                   title={prop.isKey ? 'Key attribute (click to unset)' : 'Mark as key attribute'}
                   onClick={() => props.onToggleKey(prop.iri, !prop.isKey)}>
                   <KeyRound className="h-3 w-3" />
@@ -5542,22 +5429,19 @@ function DetailPane(props: {
                   size="icon"
                   className="h-6 w-6 shrink-0 text-zinc-500 hover:text-red-600"
                   aria-label={`Remove property ${prop.label}`}
-                  disabled={readOnly}
                   title={prop.shared ? 'Remove from this entity only' : 'Remove property'}
                   onClick={() => props.onRemoveProperty(prop.iri, entity.iri)}>
                   <Trash2 className="h-3 w-3" />
                 </Button>
               </div>
             ))}
-            {!readOnly && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-6 w-full text-xs"
-                onClick={() => props.onAddProperty(entity.iri)}>
-                <Plus className="mr-1 h-3 w-3" /> Add property
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 w-full text-xs"
+              onClick={() => props.onAddProperty(entity.iri)}>
+              <Plus className="mr-1 h-3 w-3" /> Add property
+            </Button>
           </div>
         </div>
         <HierarchyLinks
@@ -5595,15 +5479,13 @@ function DetailPane(props: {
           formPredicates={ENTITY_FORM_PREDICATES}
           {...props.statementHandlers(key)}
         />
-        {!readOnly && (
-          <Button
-            variant="destructive"
-            size="sm"
-            className="h-7 w-full text-xs"
-            onClick={() => props.onDeleteEntity(entity.iri)}>
-            <Trash2 className="mr-1 h-3 w-3" /> Delete entity
-          </Button>
-        )}
+        <Button
+          variant="destructive"
+          size="sm"
+          className="h-7 w-full text-xs"
+          onClick={() => props.onDeleteEntity(entity.iri)}>
+          <Trash2 className="mr-1 h-3 w-3" /> Delete entity
+        </Button>
       </div>
     )
   }
@@ -5652,7 +5534,6 @@ function DetailPane(props: {
             className={fieldInput}
             value={displayLiteral(resource, RDFS_LABEL)}
             placeholder={localName(value)}
-            readOnly={readOnly}
             onChange={(e) => props.onSetDisplayed(value, RDFS_LABEL, e.target.value)}
           />
           <OtherValues model={model} value={value} predicate={RDFS_LABEL} inspector={inspector} />
@@ -5665,7 +5546,6 @@ function DetailPane(props: {
             id="rel-cardinality"
             className={cn(fieldInput, 'appearance-auto')}
             value={cardinality || 'one-to-many'}
-            disabled={readOnly}
             onChange={(e) => props.onSetDisplayed(value, CW_CARDINALITY, e.target.value)}>
             {custom && <option value={cardinality}>{cardinality} (custom)</option>}
             {CARDINALITIES.map((c) => (
@@ -5677,7 +5557,6 @@ function DetailPane(props: {
         </div>
         <CharacteristicsBlock
           resource={resource}
-          readOnly={readOnly}
           graphName={(g) => graphLabel(g, model, model.document.prefixes)}
           showGraphs={(inspector.graphs ?? []).length > 0}
           onToggle={(characteristic, on) => props.onToggleCharacteristic(value, characteristic, on)}
@@ -5691,7 +5570,6 @@ function DetailPane(props: {
             className={fieldInput}
             rows={2}
             value={displayLiteral(resource, RDFS_COMMENT)}
-            readOnly={readOnly}
             onChange={(e) => props.onSetDisplayed(value, RDFS_COMMENT, e.target.value)}
           />
           <OtherValues model={model} value={value} predicate={RDFS_COMMENT} inspector={inspector} />
@@ -5702,15 +5580,13 @@ function DetailPane(props: {
           formPredicates={RELATIONSHIP_FORM_PREDICATES}
           {...props.statementHandlers(key)}
         />
-        {!readOnly && (
-          <Button
-            variant="destructive"
-            size="sm"
-            className="h-7 w-full text-xs"
-            onClick={() => props.onDeleteRelationship(value)}>
-            <Trash2 className="mr-1 h-3 w-3" /> Delete relationship
-          </Button>
-        )}
+        <Button
+          variant="destructive"
+          size="sm"
+          className="h-7 w-full text-xs"
+          onClick={() => props.onDeleteRelationship(value)}>
+          <Trash2 className="mr-1 h-3 w-3" /> Delete relationship
+        </Button>
       </div>
     )
   }

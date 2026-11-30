@@ -388,15 +388,14 @@ def _codeact_rows(agent: Any, model: str) -> list[ToolRow]:
     """The ``execute_code`` row (PRP-0193, UDR-0175 D9), modelled on ``web_search``.
 
     ACTUAL is whether the CodeAct context provider is attached to the built agent;
-    PREDICTED is the offering's ``code_act`` opt-out (a build-time gate), then the two
-    per-run gates the provider evaluates itself (DEMO_MODE, ``codeact_enabled``).
+    PREDICTED is the offering's ``code_act`` opt-out (a build-time gate), then the
+    per-run gate the provider evaluates itself (``codeact_enabled``).
     Withheld by the offering yet attached is a build-vs-configuration divergence and is
     reported as MISMATCH (UDR-0102 D4). No provider and not withheld means the package
     could not load: nothing to explain on this screen, so no row.
     """
     from app.agent.codeact.provider import is_codeact_provider
     from app.core.config import settings
-    from app.demo import is_demo_mode
     from app.providers.base import capability_withheld
 
     present = any(is_codeact_provider(p) for p in getattr(agent, "context_providers", None) or [])
@@ -413,8 +412,6 @@ def _codeact_rows(agent: Any, model: str) -> list[ToolRow]:
         return [ToolRow("execute_code", STATUS_EXCLUDED, reason=f"{REASON_PROVIDER_CAPABILITY} ({model})")]
     if not present:
         return []
-    if is_demo_mode():
-        return [ToolRow("execute_code", STATUS_EXCLUDED, reason=f"{REASON_SETTINGS} (DEMO_MODE)")]
     if not settings.codeact_enabled:
         return [ToolRow("execute_code", STATUS_EXCLUDED, reason=f"{REASON_SETTINGS} (codeact_enabled=false)")]
     return [ToolRow("execute_code", STATUS_ACTIVE, note="per-model, compute sandbox, 0 sandbox tools")]

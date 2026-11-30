@@ -403,7 +403,7 @@ function ValueRow(props: {
   return (
     <div className="space-y-0.5">
       <div className="flex items-center gap-1">
-        {editable && !ctx.readOnly ? (
+        {editable ? (
           value.term.type === 'literal' && value.term.datatype === XSD_BOOLEAN ? (
             <select
               className="rounded-md border bg-transparent px-1 py-1 text-xs"
@@ -460,17 +460,15 @@ function ValueRow(props: {
             {graphLabel(value.g, ctx.model, ctx.prefixes)}
           </span>
         )}
-        {!ctx.readOnly && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 shrink-0"
-            aria-label={`Remove this ${props.column.label} value`}
-            title="Remove this value (one statement)"
-            onClick={props.onRemove}>
-            <X className="h-3 w-3" />
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 shrink-0"
+          aria-label={`Remove this ${props.column.label} value`}
+          title="Remove this value (one statement)"
+          onClick={props.onRemove}>
+          <X className="h-3 w-3" />
+        </Button>
       </div>
       {notice && <p className="text-[10px] text-amber-700">{notice}</p>}
     </div>
@@ -489,7 +487,7 @@ export function ValuesEditor(props: {
   const { column, values, ctx } = props
   const notice = functionalNotice(column, values.length)
   // A Functional property takes one value: no second "Add" once it has one.
-  const canAdd = !ctx.readOnly && !(column.functional && values.length >= 1)
+  const canAdd = !(column.functional && values.length >= 1)
   return (
     <div className="space-y-1">
       {values.map((v) => (
@@ -579,7 +577,7 @@ export function IndividualsView(props: {
   importTableDisabled?: string | null
 }) {
   const { model, index, ctx, group } = props
-  const importButton = props.onImportTable && !ctx.readOnly && (
+  const importButton = props.onImportTable && (
     <Button
       variant="outline"
       size="sm"
@@ -756,7 +754,7 @@ export function IndividualsView(props: {
             </DropdownMenuContent>
           </DropdownMenu>
           {importButton}
-          {group.kind === 'class' && !ctx.readOnly && (
+          {group.kind === 'class' && (
             <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => props.onCreate(group.iri)}>
               <Plus className="mr-1 h-3.5 w-3.5" /> Individual
             </Button>
@@ -1018,49 +1016,45 @@ export function IndividualDetail(props: {
                   onClick={() => props.onOpenClass(value)}>
                   {props.classLabel(value)}
                 </button>
-                {!ctx.readOnly && (
-                  <button
-                    type="button"
-                    className="text-zinc-400 hover:text-zinc-700"
-                    aria-label={`Remove type ${props.classLabel(value)}`}
-                    title="Remove this type (one rdf:type statement)"
-                    onClick={() => props.onEdit(i, null)}>
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="text-zinc-400 hover:text-zinc-700"
+                  aria-label={`Remove type ${props.classLabel(value)}`}
+                  title="Remove this type (one rdf:type statement)"
+                  onClick={() => props.onEdit(i, null)}>
+                  <X className="h-3 w-3" />
+                </button>
               </span>
             )
           })}
         </div>
-        {!ctx.readOnly && (
-          <div className="mt-1 flex items-center gap-1">
-            <select
-              className="min-w-0 flex-1 rounded-md border bg-transparent px-1 py-1 text-xs"
-              aria-label="Add a type"
-              value={newType}
-              onChange={(e) => setNewType(e.target.value)}>
-              <option value="">Add a type...</option>
-              {props.classOptions
-                .filter((c) => !classes.includes(c))
-                .map((c) => (
-                  <option key={c} value={c}>
-                    {props.classLabel(c)}
-                  </option>
-                ))}
-            </select>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              disabled={!newType}
-              onClick={() => {
-                props.onAdd({ p: RDF_TYPE, o: iri(newType) })
-                setNewType('')
-              }}>
-              Add
-            </Button>
-          </div>
-        )}
+        <div className="mt-1 flex items-center gap-1">
+          <select
+            className="min-w-0 flex-1 rounded-md border bg-transparent px-1 py-1 text-xs"
+            aria-label="Add a type"
+            value={newType}
+            onChange={(e) => setNewType(e.target.value)}>
+            <option value="">Add a type...</option>
+            {props.classOptions
+              .filter((c) => !classes.includes(c))
+              .map((c) => (
+                <option key={c} value={c}>
+                  {props.classLabel(c)}
+                </option>
+              ))}
+          </select>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            disabled={!newType}
+            onClick={() => {
+              props.onAdd({ p: RDF_TYPE, o: iri(newType) })
+              setNewType('')
+            }}>
+            Add
+          </Button>
+        </div>
       </div>
       <div>
         <span className={fieldLabel}>label</span>
@@ -1130,11 +1124,9 @@ export function IndividualDetail(props: {
         onEdit={props.onEdit}
         onAdd={props.onAdd}
       />
-      {!ctx.readOnly && (
-        <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onDelete}>
-          <Trash2 className="mr-1 h-3 w-3" /> Delete individual
-        </Button>
-      )}
+      <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onDelete}>
+        <Trash2 className="mr-1 h-3 w-3" /> Delete individual
+      </Button>
     </div>
   )
 }

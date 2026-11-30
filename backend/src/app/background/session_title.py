@@ -10,8 +10,7 @@ nothing; ``llm`` enables this task. The model is the catalog ``roles.session_tit
 binding if set, else the session's model, else the catalog default
 (``models_catalog.resolve_task_model``, PRP-0115 / UDR-0096). The ChatClient is
 built through the same chokepoint the agent registry uses
-(``app.agui.agent_registry._build_chat_client``), so DEMO_MODE is honored and
-provider routing is reused. The call is a SINGLE non-streaming completion -- NOT
+(``app.agui.agent_registry._build_chat_client``), so provider routing is reused. The call is a SINGLE non-streaming completion -- NOT
 a full Agent run (no tools, no history, no Identity/Memory assembly).
 
 Idempotency and manual-rename safety use the additive ``auto_title_done``

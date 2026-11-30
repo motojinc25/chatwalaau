@@ -32,7 +32,6 @@ from app.agent.declarative.tool_ids import (
     skill_id,
 )
 from app.core.config import settings
-from app.demo import is_demo_mode
 
 
 @dataclass(frozen=True)
@@ -46,16 +45,16 @@ class BuiltinFunctionTool:
 
 
 def _rag_available() -> bool:
-    return bool(settings.chroma_dir) and (models_catalog.embedding_config() is not None or is_demo_mode())
+    return bool(settings.chroma_dir) and models_catalog.embedding_config() is not None
 
 
 def _image_available() -> bool:
-    return models_catalog.image_config() is not None or is_demo_mode()
+    return models_catalog.image_config() is not None
 
 
 def _decision_available() -> bool:
-    # PRP-0219 / UDR-0201 D3: mirrors agent_factory -- a catalog decision offering, or demo.
-    return models_catalog.decision_config() is not None or is_demo_mode()
+    # PRP-0219 / UDR-0201 D3: mirrors agent_factory -- a catalog decision offering.
+    return models_catalog.decision_config() is not None
 
 
 def _computer_use_available() -> bool:
@@ -98,15 +97,8 @@ BUILTIN_FUNCTION_TOOLS: tuple[BuiltinFunctionTool, ...] = (
         "manage_memory", "memory", "Curate durable agent memory.", lambda: settings.agent_memory_enabled
     ),
     BuiltinFunctionTool("manage_cron", "automation", "Schedule and manage cron jobs.", lambda: settings.cron_enabled),
-    # Availability mirrors agent_factory exactly (PRP-0138 / UDR-0122): the tool is a
-    # WRITE path into the pipeline, so DEMO_MODE closes it. Declarative agents are
-    # already blocked under demo, but a predicate that disagreed with the factory would
-    # advertise a tool the runtime refuses to register.
     BuiltinFunctionTool(
-        "manage_pipeline",
-        "automation",
-        "Submit and manage pipeline jobs.",
-        lambda: settings.pipeline_enabled and not is_demo_mode(),
+        "manage_pipeline", "automation", "Submit and manage pipeline jobs.", lambda: settings.pipeline_enabled
     ),
     BuiltinFunctionTool(
         "manage_webhook", "automation", "Manage webhook subscriptions and runs.", lambda: settings.webhook_enabled

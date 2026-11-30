@@ -65,7 +65,6 @@ type Mode = 'previous' | 'current'
 export function HistoryPanel(props: {
   ontologyId: string | null
   revision: string | null
-  readOnly: boolean
   formatTerm: (term: Term) => string
   /** Run `action` now, or after the unsaved-changes prompt. */
   guardDirty: (action: () => void) => void
@@ -266,8 +265,8 @@ export function HistoryPanel(props: {
                 size="sm"
                 variant="outline"
                 className="h-6 text-[11px]"
-                disabled={props.readOnly || restoring}
-                title={props.readOnly ? 'Disabled in demo mode' : 'Make this version the current one'}
+                disabled={restoring}
+                title="Make this version the current one"
                 onClick={() => askRestore(selectedVersion.version)}>
                 <RotateCcw className="mr-1 h-3 w-3" /> Restore this version
               </Button>
@@ -410,7 +409,6 @@ function StatementList(props: { items: DiffStatement[]; sign: '+' | '-'; formatT
 export function DeletedOntologiesDialog(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  readOnly: boolean
   onRestored: (id: string) => void
 }) {
   const [items, setItems] = useState<DeletedOntology[]>([])
@@ -491,8 +489,8 @@ export function DeletedOntologiesDialog(props: {
                   size="sm"
                   variant="outline"
                   className="h-7 shrink-0 text-xs"
-                  disabled={props.readOnly || restoring !== null}
-                  title={props.readOnly ? 'Disabled in demo mode' : 'Restore this ontology'}
+                  disabled={restoring !== null}
+                  title="Restore this ontology"
                   onClick={() => void restore(item)}>
                   {restoring === item.id ? (
                     <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />

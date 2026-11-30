@@ -254,10 +254,8 @@ def _structured_openai_client_class() -> type:
 def openai_web_search_tool() -> Any:
     """Build the OpenAI hosted web search tool (country-scoped).
 
-    Exposed at module scope so the DEMO path (which bypasses provider
-    dispatch) can reuse the identical tool and preserve byte-for-byte demo
-    behavior (UDR-0045 D7). ``get_web_search_tool`` is a static factory and
-    needs no credentials.
+    Exposed at module scope so other lanes can reuse the identical tool.
+    ``get_web_search_tool`` is a static factory and needs no credentials.
     """
     return OpenAIChatClient.get_web_search_tool(
         user_location={"type": "approximate", "country": settings.web_search_country},

@@ -41,11 +41,6 @@ function DecisionResultTable({ table }: { table: DecisionTable }) {
         {table.model && (
           <span className="truncate font-mono text-[0.7rem] text-muted-foreground/70">{table.model}</span>
         )}
-        {table.demo && (
-          <span className="rounded bg-amber-100 px-1 text-[0.65rem] text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-            demo
-          </span>
-        )}
       </figcaption>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">

@@ -6,15 +6,13 @@ from the ``app.discussion.tools`` allowlist (PRP-0234, UDR-0217 D1); the moderat
 factory (CTR-0102), the same seam every lane uses. Streamed content is folded by CTR-0266, so a
 ``replace`` update never doubles the text or the usage.
 
-DEMO_MODE (and the browser tests, which switch the same seam) uses scripted replies instead of a
-model: deterministic text per role and phase, and no ledger record.
+The controller describes every turn as one ``TurnRequest`` and runs it through ``speak``, the
+single seam between a discussion and its model.
 """
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -35,16 +33,6 @@ REASONING_HEADROOM_TOKENS: dict[str, int] = {
 }
 #: The moderator (and a turn with no effort given) thinks briefly: the lowest shared level.
 TURN_EFFORT = "low"
-#: Pace of a scripted reply, so the streaming UI is exercised like a real one.
-SCRIPTED_CHUNK_CHARS = 24
-SCRIPTED_DELAY_SEC = 0.01
-
-
-def use_scripted_replies() -> bool:
-    """True when turns are scripted instead of sent to a model (DEMO_MODE)."""
-    from app.demo import is_demo_mode
-
-    return is_demo_mode()
 
 
 @dataclass
@@ -53,7 +41,6 @@ class TurnResult:
     #: The normalized ``turn`` summary (CTR-0009 shape); None when nothing was measured.
     usage: dict[str, Any] | None = None
     model_calls: int = 0
-    scripted: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -65,6 +52,39 @@ class TurnResult:
         if raw_input is None:
             raw_input = self.usage.get("uncached_input_token_count")
         return int(raw_input or 0) + int(self.usage.get("output_token_count") or 0)
+
+
+@dataclass
+class TurnRequest:
+    """One turn: what its model is sent, and which turn of the discussion it is."""
+
+    model: str
+    messages: list[tuple[str, str]]
+    max_output_tokens: int
+    schema: dict[str, Any] | None = None
+    effort: str | None = None
+    #: A ``tools.TurnTools`` with the seat's research tools, or None.
+    turn_tools: Any = None
+    #: The seat that speaks; None for the moderator.
+    participant: dict[str, Any] | None = None
+    phase: str = ""
+    log: list[dict[str, str]] = field(default_factory=list)
+    final: bool = False
+    report: bool = False
+    code_folder: str | None = None
+
+
+def speak(request: TurnRequest, result: TurnResult) -> AsyncIterator[str]:
+    """Stream the turn's text deltas; ``result`` holds the whole text and usage at the end."""
+    return model_turn(
+        model=request.model,
+        messages=request.messages,
+        max_output_tokens=request.max_output_tokens,
+        result=result,
+        schema=request.schema,
+        effort=request.effort,
+        turn_tools=request.turn_tools,
+    )
 
 
 def estimate_tokens(messages: list[tuple[str, str]], max_output_tokens: int) -> int:
@@ -155,104 +175,6 @@ async def model_turn(
 
 
 # ---------------------------------------------------------------------------
-# Scripted replies (DEMO_MODE, browser tests)
-# ---------------------------------------------------------------------------
-
-_SCRIPTED_VIEWS: dict[str, str] = {
-    "proposer": "Start small: one guided flow, a fixed order of speakers and a check-in after each step.",
-    "critic": "The main risk is cost and noise: cap the rounds and keep every reply short.",
-    "implementer": "Build it on the existing chat: store the run with the session and reuse the stream.",
-    "user_advocate": "Keep the controls few and obvious: pause, continue and summarize.",
-    "code_analyst": "The code already has the pieces; the change touches one module.",
-}
-#: A reference a scripted Code seat adds that never resolves, so the "unverified" mark is exercised.
-SCRIPTED_MISSING_CITATION = "missing_module.py:12"
-
-
-def _scripted_participant(participant: dict[str, Any], phase: str) -> str:
-    view = _SCRIPTED_VIEWS.get(str(participant.get("role")), "My view follows from my remit.")
-    if phase == "opening":
-        return f"**Opening view ({participant['display_name']})**\n\n- {view}\n- I would measure the result early."
-    if phase.startswith("ask:"):
-        return f"**Answer ({participant['display_name']})**\n\n- {view}"
-    return f"**{phase.replace(':', ' ').title()} ({participant['display_name']})**\n\n- I keep my view: {view}"
-
-
-def _scripted_moderator(log: list[dict[str, str]], final: bool) -> str:
-    speakers = [e["speaker"] for e in log]
-    if final:
-        return json.dumps(
-            {
-                "recommendation": "Start with the small guided version and review it after first use.",
-                "agreements": ["Keep replies short", "Ask the person after each step"],
-                "dissent": ["The critic still worries about cost"],
-                "open_issues": ["How many rounds are enough"],
-                "next_actions": ["Write the first version", "Collect feedback"],
-            }
-        )
-    return json.dumps(
-        {
-            "common": [f"{len(speakers)} contributions agree on a small first version"],
-            "conflicts": ["How much should run without a check-in"],
-            "missing": ["The expected number of users"],
-            "questions_for_human": ["Should every step wait for your confirmation?"],
-            "suggest_finish": {"value": False, "reason": "The main conflict is still open"},
-        }
-    )
-
-
-def _scripted_report(log: list[dict[str, str]]) -> str:
-    speakers = sorted({e["speaker"] for e in log})
-    positions = "\n".join(f"- **{name}**: keeps a short, bounded first version." for name in speakers)
-    return (
-        "# Report\n\n## Background and question\n\nA scripted discussion.\n\n"
-        f"## Positions\n\n{positions or '- (none)'}\n\n"
-        "## Recommendation and next actions\n\nStart with the small guided version and review it after first use."
-    )
-
-
-async def scripted_turn(
-    *,
-    participant: dict[str, Any] | None,
-    phase: str,
-    log: list[dict[str, str]],
-    result: TurnResult,
-    final: bool = False,
-    report: bool = False,
-    code_hint: str | None = None,
-) -> AsyncIterator[str]:
-    """A deterministic reply, streamed in chunks (no request, no ledger record).
-
-    ``code_hint`` (PRP-0236): a real ``path:line`` of the code folder that a Code seat cites,
-    next to one that does not resolve.
-    """
-    if report:
-        text = _scripted_report(log)
-    elif participant is None:
-        text = _scripted_moderator(log, final)
-    else:
-        text = _scripted_participant(participant, phase)
-        if code_hint:
-            text += f"\n- The entry point is `{code_hint}`.\n- An old note points at `{SCRIPTED_MISSING_CITATION}`."
-    if participant is not None and participant.get("tools"):
-        # A scripted seat "uses" each of its tools once, so the record and the UI are exercised.
-        from app.discussion.tools import TOOL_LABELS
-
-        used = list(participant["tools"])
-        result.extra["tools"] = [{"name": t, "query": "scripted"} for t in used]
-        text += "\n\nSources: " + ", ".join(TOOL_LABELS.get(t, t) for t in used) + " (scripted)"
-    result.scripted = True
-    result.model_calls = 1
-    for start in range(0, len(text), SCRIPTED_CHUNK_CHARS):
-        chunk = text[start : start + SCRIPTED_CHUNK_CHARS]
-        await asyncio.sleep(SCRIPTED_DELAY_SEC)
-        yield chunk
-    result.text = text
-    # Synthetic counts (like DemoChatClient's chars // 4) so the budget meter moves.
-    result.usage = {"input_token_count": 200, "output_token_count": max(len(text) // 4, 1), "model_calls": 1}
-
-
-# ---------------------------------------------------------------------------
 # Advisory signals (PRP-0232 2.6) -- the Decision model only ADVISES (UDR-0215 D8)
 # ---------------------------------------------------------------------------
 
@@ -268,20 +190,8 @@ ADVISORY_QUESTIONS: dict[str, dict[str, Any]] = {
 }
 
 
-#: Scripted seat scores (DEMO_MODE, browser tests): the implementer and the user advocate fall below
-#: the default threshold, so a scripted decision-mode run leaves a seat out and brings it back.
-_SCRIPTED_SEAT_SCORES: dict[str, float] = {
-    "proposer": 0.82,
-    "critic": 0.74,
-    "implementer": 0.31,
-    "user_advocate": 0.22,
-}
-
-
 def decision_available() -> bool:
-    """True when a decision offering answers (or turns are scripted): speaker selection is offered."""
-    if use_scripted_replies():
-        return True
+    """True when a decision offering answers: speaker selection is offered."""
     try:
         from app.decision import client
 
@@ -296,15 +206,9 @@ async def advisory(state_text: str, seats: list[dict[str, Any]] | None = None) -
     PRP-0235 (UDR-0218 D4): with ``seats`` the same call also scores each seat for the next
     round; the scores come back as ``seat_scores`` ``{seat_id: probability | None}``.
     """
-    from app.discussion import selection
-
-    if use_scripted_replies():
-        out: dict[str, Any] = {"repeating": 0.2, "sufficient": 0.3, "source": "demo"}
-        if seats:
-            out["seat_scores"] = {p["id"]: _SCRIPTED_SEAT_SCORES.get(str(p.get("role")), 0.5) for p in seats}
-        return out
     from app.decision import client
     from app.decision.schema import read_answers, read_usage
+    from app.discussion import selection
 
     target = client.resolve_target()
     if target is None:
@@ -334,11 +238,11 @@ async def advisory(state_text: str, seats: list[dict[str, Any]] | None = None) -
 
 __all__ = [
     "REASONING_HEADROOM_TOKENS",
+    "TurnRequest",
     "TurnResult",
     "advisory",
     "decision_available",
     "estimate_tokens",
     "model_turn",
-    "scripted_turn",
-    "use_scripted_replies",
+    "speak",
 ]

@@ -4,8 +4,7 @@ Provides ``image_generate`` and ``image_edit`` as MAF function tools (named cate
 verb since PRP-0187 / UDR-0169 D6; they were ``generate_image`` / ``edit_image``).
 Uses the Azure OpenAI Images API with the deployment declared by the single ``image``
 offering in the Model Offering Catalog (PRP-0114, UDR-0095 D1): the tools are only
-registered when such an offering exists (or DEMO_MODE), so a non-demo call always
-has one to resolve. Generated images are saved to the session upload directory
+registered when such an offering exists, so a call always has one to resolve. Generated images are saved to the session upload directory
 (.uploads/{thread_id}/generated_{uuid}.png).
 
 Image output options (size / quality / background) resolve by precedence
@@ -180,8 +179,8 @@ def _get_client():
 def _image_deployment() -> str:
     """Resolve the image deployment name from the catalog image offering (PRP-0114).
 
-    Returns "" when no image offering is configured; in a non-demo deployment the
-    tools are not registered in that case (CTR-0050), so this is defensive.
+    Returns "" when no image offering is configured; the tools are not registered in
+    that case (CTR-0050), so this is defensive.
     """
     config = models_catalog.image_config()
     return config.deployment if config is not None else ""
@@ -730,20 +729,6 @@ async def image_generate(
       prompts, one entry per picture. Never describe several pictures in one prompt.
     - One set of images is one call, not one call per image.
     """
-    # PRP-0066 / UDR-0041 D3: demo lane returns bundled placeholder PNGs.
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        from app.demo.image_gen import demo_generate_image
-
-        thread_id = current_thread_id.get("")
-        if not thread_id:
-            return json.dumps({"error": "No active session (thread_id not set)"})
-        pictures, problem = plan_pictures(prompt, prompts, clamp_n(n))
-        if problem:
-            return _invalid_result("generation", [problem])
-        return await demo_generate_image(prompt=pictures[0], n=clamp_n(n), thread_id=thread_id, pictures=pictures)
-
     return await asyncio.to_thread(_generate_image_sync, prompt, size, quality, background, n, prompts)
 
 
@@ -792,22 +777,6 @@ async def image_edit(
     Write the prompt as 'Change: ... Preserve: ...'. Omit size/quality/background to
     use the defaults (an edit keeps its source's shape).
     """
-    # PRP-0066 / UDR-0041 D3: demo lane returns bundled placeholder PNG.
-    from app.demo import is_demo_mode
-
-    if is_demo_mode():
-        from app.demo.image_gen import demo_edit_image
-
-        thread_id = current_thread_id.get("")
-        if not thread_id:
-            return json.dumps({"error": "No active session (thread_id not set)"})
-        return await demo_edit_image(
-            prompt=prompt,
-            n=clamp_n(n),
-            thread_id=thread_id,
-            image_filenames=list(image_filenames or []),
-        )
-
     return await asyncio.to_thread(
         _edit_image_sync,
         prompt,

@@ -2,7 +2,7 @@
 
 * ``begin_run`` is called by the AG-UI endpoint (CTR-0009) for every SPA run, next to
   ``set_temporary_run``. It records whether the request came from a loopback peer
-  (H7) and which provider lane the selected model is on (the Anthropic image clamp).
+  (H6) and which provider lane the selected model is on (the Anthropic image clamp).
   A run that never called it -- Teams, the OpenAI-compatible API, Live delegation,
   workflow nodes, cron -- has no state, and every ``computer_*`` call fails with
   ``origin_not_local``.

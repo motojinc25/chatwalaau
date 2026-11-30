@@ -33,7 +33,6 @@ import os
 from typing import Any
 
 from app.core.config import settings
-from app.demo import is_demo_mode
 from app.skills import state as state_mod
 from app.skills.hashing import hash_skill_dir
 from app.skills.runtimes import runtime_report
@@ -56,13 +55,9 @@ INSTALLED_SOURCE_ID = "installed"
 
 
 def install_available() -> bool:
-    """True when the WRITE side of Skills is usable.
-
-    Demo mode is checked through the single chokepoint (UDR-0041 D1) and wins over
-    the setting: installing places third-party executable content on the server,
-    which a public demo must never do (UDR-0144 D4).
-    """
-    return bool(settings.skill_install_enabled) and not is_demo_mode()
+    """True when the WRITE side of Skills is usable (UDR-0144 D4): installing places
+    third-party executable content on the server, so it follows the setting."""
+    return bool(settings.skill_install_enabled)
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +364,6 @@ def build_view() -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "generated_at": document.get("generated_at", ""),
         "install_enabled": bool(settings.skill_install_enabled),
-        "demo_mode": is_demo_mode(),
         "available": install_available(),
         "url_sources_enabled": url_sources_enabled(),
         "skills_dir": str(root) if root is not None else "",

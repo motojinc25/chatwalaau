@@ -98,7 +98,6 @@ from app.api_keys.router import router as api_keys_router
 from app.auth.web_auth import router as web_auth_router
 from app.core.config import settings
 from app.core.version import get_app_version
-from app.demo import is_demo_mode
 from app.image_gen.drafts import router as image_edit_draft_router
 from app.image_gen.router import router as image_edit_router
 from app.mcp.lifecycle import activate_mcp, prepare_mcp, shutdown_mcp
@@ -188,20 +187,17 @@ def _warn_unconfigured_model_offerings() -> None:
     """Startup advisory for image / embedding features left unconfigured (PRP-0114).
 
     UDR-0095 D2: image generation and RAG embeddings are now configured SOLELY by a
-    catalog `image` / `embeddings` offering (non-demo). A missing offering degrades
+    catalog `image` / `embeddings` offering. A missing offering degrades
     gracefully (the feature is simply off), but when a dependent feature is otherwise
     enabled -- CHROMA_DIR is set, or a now-ignored IMAGE_DEPLOYMENT_NAME /
     EMBEDDING_DEPLOYMENT_NAME is still in the environment -- we emit a WARNING so the
-    unconfigured state is operator-visible with the fix. DEMO_MODE is orthogonal and
-    never warned (UDR-0095 D4).
+    unconfigured state is operator-visible with the fix.
     """
     import logging as _logging
     import os as _os
 
     _logger = _logging.getLogger(__name__)
 
-    if is_demo_mode():
-        return
     from app import models_catalog
 
     if models_catalog.active_catalog() is None:
@@ -233,8 +229,7 @@ def _warn_removed_role_model_env() -> None:
     AGENT_MEMORY_CURATION_MODEL, TEAMS_MEETING_SUMMARY_MODEL, ONTOLOGY_NL_MODEL) are
     no longer read; the model is assigned in the catalog ``roles`` block. When one is
     still present in the environment, name it and point at the successor role so the
-    operator migrates it. Non-failing (an advisory must never block startup); DEMO is
-    unaffected (the catalog / roles are ignored under demo).
+    operator migrates it. Non-failing (an advisory must never block startup).
     """
     import logging as _logging
     import os as _os
@@ -432,13 +427,6 @@ async def lifespan(_app: FastAPI):
     from app.openai_api.session import sweep_now as _sweep_api_sessions
 
     await _asyncio.to_thread(_sweep_api_sessions)
-    # Demo Mode bootstrap (PRP-0066, UDR-0041 D6): auto-seed the bundled
-    # demo RAG corpus into ChromaDB when the collection is empty. The
-    # helper is non-failing and idempotent.
-    if is_demo_mode():
-        from app.demo.bootstrap import seed_rag_corpus_if_needed
-
-        await seed_rag_corpus_if_needed()
     # Cron Scheduler tick loop (PRP-0089, CTR-0130, UDR-0067). Started only when
     # CRON_ENABLED; the loop is otherwise never created (byte-for-byte unchanged).
     if settings.cron_enabled:

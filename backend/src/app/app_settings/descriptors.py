@@ -29,9 +29,8 @@ UDR-0149 replaced two of those three exclusions with CONDITIONS, and the Agent
 Skills group at the bottom of this registry is the case that prompted it:
 
 - a GATE may live here when the floor it protects is enforced somewhere this
-  store cannot reach. ``skill_install_enabled`` qualifies because demo mode
-  refuses installation regardless of it, ``DEMO_MODE`` stays in ``.env``, and
-  every write to this store is itself CTR-0083 gated (D1);
+  store cannot reach. ``skill_install_enabled`` qualifies because every write to
+  this store is itself CTR-0083 gated (D1);
 - a SECRET may live here only behind ``secret=True``, which is what makes the
   store able to keep one: the value is never returned by CTR-0199 GET and a PUT
   echoing the mask back leaves it untouched (D2).
@@ -1246,7 +1245,7 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         help=(
             "Master switch for the WRITE side of Agent Skills: catalog refresh, install, "
             "reinstall and uninstall. Browsing what is installed keeps working when it is "
-            "off. Demo deployments cannot install regardless of this value."
+            "off."
         ),
     ),
     SettingDescriptor(
@@ -1460,8 +1459,7 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
     # ---- CodeAct (runtime -- read by the provider's before_run) -------------
     # PRP-0193 / UDR-0175 D5: a GATE in this store, allowed by UDR-0149's condition --
     # the floor it protects is enforced where the store cannot reach: the sandbox has
-    # no filesystem, network or OS in code, DEMO_MODE (.env) closes it regardless, and
-    # every write here is CTR-0083 gated. `runtime`, not `rebuild`: the provider is
+    # no filesystem, network or OS in code, and every write here is CTR-0083 gated. `runtime`, not `rebuild`: the provider is
     # attached unconditionally and decides per run, which is also what reaches the
     # cached harness runtimes an App Settings apply does not rebuild.
     SettingDescriptor(
@@ -1472,8 +1470,7 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         SCOPE_RUNTIME,
         help=(
             "Offer every agent the execute_code tool: a Python sandbox for exact arithmetic, dates, "
-            "data shaping and regular expressions. It has no files, no network and no other tools. "
-            "Demo deployments never offer it."
+            "data shaping and regular expressions. It has no files, no network and no other tools."
         ),
     ),
     SettingDescriptor(

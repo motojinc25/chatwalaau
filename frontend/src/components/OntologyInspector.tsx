@@ -101,7 +101,6 @@ export interface InspectorContext {
   model: OntologyModel
   prefixes: PrefixDecl[]
   diagnostics: Diagnostic[]
-  readOnly: boolean
   onSelectResource: (key: string) => void
   /** The named graphs (empty for a single-graph ontology: no graph UI is shown). */
   graphs?: GraphTerm[]
@@ -661,37 +660,35 @@ export function StatementList(props: {
                 </button>
               )}
             </div>
-            {!ctx.readOnly && (
-              <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100">
-                {ctx.onAnnotate && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 text-zinc-500"
-                    aria-label="Add annotation"
-                    title="Add annotation (a reifier: rdf:reifies this statement)"
-                    onClick={() => ctx.onAnnotate?.(props.resourceKey, index)}>
-                    <MessageSquarePlus className="h-3 w-3" />
-                  </Button>
-                )}
+            <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100">
+              {ctx.onAnnotate && (
                 <Button
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 text-zinc-500"
-                  aria-label="Edit statement"
-                  onClick={() => setEditing(index)}>
-                  <Pencil className="h-3 w-3" />
+                  aria-label="Add annotation"
+                  title="Add annotation (a reifier: rdf:reifies this statement)"
+                  onClick={() => ctx.onAnnotate?.(props.resourceKey, index)}>
+                  <MessageSquarePlus className="h-3 w-3" />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-5 w-5 text-zinc-500 hover:text-red-600"
-                  aria-label="Delete statement"
-                  onClick={() => props.onEdit(index, null)}>
-                  <Trash2 className="h-3 w-3" />
-                </Button>
-              </div>
-            )}
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 text-zinc-500"
+                aria-label="Edit statement"
+                onClick={() => setEditing(index)}>
+                <Pencil className="h-3 w-3" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 text-zinc-500 hover:text-red-600"
+                aria-label="Delete statement"
+                onClick={() => props.onEdit(index, null)}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
           </div>
         )
       })}
@@ -700,22 +697,21 @@ export function StatementList(props: {
           Show more ({statements.length - limit} more)
         </Button>
       )}
-      {!ctx.readOnly &&
-        (editing === 'new' ? (
-          <StatementEditor
-            initial={null}
-            ctx={ctx}
-            onCancel={() => setEditing(null)}
-            onSave={(statement) => {
-              setEditing(null)
-              props.onAdd(statement)
-            }}
-          />
-        ) : (
-          <Button variant="outline" size="sm" className="h-6 w-full text-xs" onClick={() => setEditing('new')}>
-            <Plus className="mr-1 h-3 w-3" /> Add statement
-          </Button>
-        ))}
+      {editing === 'new' ? (
+        <StatementEditor
+          initial={null}
+          ctx={ctx}
+          onCancel={() => setEditing(null)}
+          onSave={(statement) => {
+            setEditing(null)
+            props.onAdd(statement)
+          }}
+        />
+      ) : (
+        <Button variant="outline" size="sm" className="h-6 w-full text-xs" onClick={() => setEditing('new')}>
+          <Plus className="mr-1 h-3 w-3" /> Add statement
+        </Button>
+      )}
     </div>
   )
 }
@@ -817,11 +813,9 @@ export function ResourceDetail(props: {
         <span className={fieldLabel}>Statements</span>
         <StatementList resourceKey={props.resourceKey} ctx={props.ctx} onEdit={props.onEdit} onAdd={props.onAdd} />
       </div>
-      {!props.ctx.readOnly && (
-        <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onDelete}>
-          <Trash2 className="mr-1 h-3 w-3" /> Delete all statements of this resource
-        </Button>
-      )}
+      <Button variant="destructive" size="sm" className="h-7 w-full text-xs" onClick={props.onDelete}>
+        <Trash2 className="mr-1 h-3 w-3" /> Delete all statements of this resource
+      </Button>
     </div>
   )
 }
@@ -917,11 +911,9 @@ export function ResourcesPane(props: {
               ))}
             </select>
           )}
-          {!ctx.readOnly && (
-            <Button variant="outline" size="sm" className="h-6 text-xs" onClick={props.onCreate}>
-              <Plus className="mr-1 h-3 w-3" /> Resource
-            </Button>
-          )}
+          <Button variant="outline" size="sm" className="h-6 text-xs" onClick={props.onCreate}>
+            <Plus className="mr-1 h-3 w-3" /> Resource
+          </Button>
         </div>
         <p className="text-[10px] text-zinc-500">
           {role === 'individual'
@@ -1164,7 +1156,6 @@ export function AnnotateDialog(props: {
 export function DocumentDialog(props: {
   open: boolean
   document: OntologyDocument
-  readOnly: boolean
   usesRdf12: boolean
   onCancel: () => void
   onApply: (document: OntologyDocument) => void
@@ -1201,7 +1192,6 @@ export function DocumentDialog(props: {
                 id="ontology-doc-version"
                 className={fieldInput}
                 placeholder="none (e.g. 1.2)"
-                disabled={props.readOnly}
                 value={draft.version ?? ''}
                 onChange={(e) => setDraft({ ...draft, version: e.target.value.trim() || null })}
               />
@@ -1214,7 +1204,6 @@ export function DocumentDialog(props: {
                 id="ontology-doc-base"
                 className={cn(fieldInput, badBase && 'border-red-400')}
                 placeholder="none"
-                disabled={props.readOnly}
                 value={draft.base ?? ''}
                 onChange={(e) => setDraft({ ...draft, base: e.target.value.trim() || null })}
               />
@@ -1236,7 +1225,6 @@ export function DocumentDialog(props: {
                   <input
                     className={cn(fieldInput, 'w-24 flex-none', duplicate === decl.prefix && 'border-red-400')}
                     aria-label="Prefix name"
-                    disabled={props.readOnly}
                     value={decl.prefix}
                     onChange={(e) =>
                       setDraft({
@@ -1251,7 +1239,6 @@ export function DocumentDialog(props: {
                   <input
                     className={cn(fieldInput, !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(decl.iri) && 'border-red-400')}
                     aria-label="Namespace IRI"
-                    disabled={props.readOnly}
                     value={decl.iri}
                     onChange={(e) =>
                       setDraft({
@@ -1262,27 +1249,23 @@ export function DocumentDialog(props: {
                       })
                     }
                   />
-                  {!props.readOnly && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 shrink-0 text-zinc-500 hover:text-red-600"
-                      aria-label={`Remove prefix ${decl.prefix}`}
-                      onClick={() => setDraft({ ...draft, prefixes: draft.prefixes.filter((_, i) => i !== index) })}>
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 shrink-0 text-zinc-500 hover:text-red-600"
+                    aria-label={`Remove prefix ${decl.prefix}`}
+                    onClick={() => setDraft({ ...draft, prefixes: draft.prefixes.filter((_, i) => i !== index) })}>
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
                 </div>
               ))}
-              {!props.readOnly && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 w-full text-xs"
-                  onClick={() => setDraft({ ...draft, prefixes: [...draft.prefixes, { prefix: '', iri: '' }] })}>
-                  <Plus className="mr-1 h-3 w-3" /> Add prefix
-                </Button>
-              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 w-full text-xs"
+                onClick={() => setDraft({ ...draft, prefixes: [...draft.prefixes, { prefix: '', iri: '' }] })}>
+                <Plus className="mr-1 h-3 w-3" /> Add prefix
+              </Button>
             </div>
             {duplicate !== undefined && (
               <p className="mt-1 text-[10px] text-red-600">The prefix &quot;{duplicate}&quot; is declared twice.</p>
@@ -1293,11 +1276,9 @@ export function DocumentDialog(props: {
           <Button variant="outline" onClick={props.onCancel}>
             Cancel
           </Button>
-          {!props.readOnly && (
-            <Button disabled={invalid} onClick={() => props.onApply(draft)}>
-              Apply
-            </Button>
-          )}
+          <Button disabled={invalid} onClick={() => props.onApply(draft)}>
+            Apply
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

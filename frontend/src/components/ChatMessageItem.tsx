@@ -433,8 +433,8 @@ function ChatMessageItemImpl({
   const { touchPrimary } = useChatSurfaceTier()
   // Privacy Screen (CTR-0190, PRP-0124). Redacts the USER side only: the body,
   // the attached filenames, and (via AuthedImage) the attachments themselves.
-  // Assistant output stays legible on purpose -- redacting it would make the
-  // product unshowable, which is the point of the demo (UDR-0107 D9).
+  // Assistant output stays legible on purpose -- redacting it would leave nothing
+  // to show on a shared screen, which is the point of the feature (UDR-0107 D9).
   const { enabled: redacted, redact } = usePrivacyScreen()
   // Collapsible heading sections (CTR-0012 v1.12 / CTR-0018 v1.5, PRP-0197,
   // UDR-0179). A view state of this message only: never persisted, and Copy /

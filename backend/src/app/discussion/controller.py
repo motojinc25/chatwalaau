@@ -985,24 +985,20 @@ class _Runner:
         )
         result = speakers.TurnResult()
         max_out = int(run["budget"]["turn_max_output_tokens"])
-        if speakers.use_scripted_replies():
-            hint = None
-            if code_folder is not None and "code" in (participant.get("tools") or []):
-                from app.discussion import codemap
-
-                hint = await asyncio.to_thread(codemap.sample_citation, code_folder)
-            source = speakers.scripted_turn(
-                participant=participant, phase=phase, log=log, result=result, code_hint=hint
-            )
-        else:
-            source = speakers.model_turn(
+        source = speakers.speak(
+            speakers.TurnRequest(
                 model=participant["model"],
                 messages=messages,
                 max_output_tokens=max_out,
-                result=result,
                 effort=participant.get("effort"),
-                **({"turn_tools": turn_tools} if turn_tools.enabled else {}),
-            )
+                turn_tools=turn_tools if turn_tools.enabled else None,
+                participant=participant,
+                phase=phase,
+                log=log,
+                code_folder=code_folder,
+            ),
+            result,
+        )
         async for delta in self._stream(source):
             yield _encode(
                 self.encoder,
@@ -1086,16 +1082,18 @@ class _Runner:
         attempt_messages = list(messages)
         for _attempt in range(MODERATOR_ATTEMPTS):
             result = speakers.TurnResult()
-            if speakers.use_scripted_replies():
-                source = speakers.scripted_turn(participant=None, phase=phase, log=log, result=result, final=final)
-            else:
-                source = speakers.model_turn(
+            source = speakers.speak(
+                speakers.TurnRequest(
                     model=moderator["model"],
                     messages=attempt_messages,
                     max_output_tokens=max(int(run["budget"]["turn_max_output_tokens"]), 1500),
-                    result=result,
                     schema=seats.FINAL_SCHEMA if final else seats.STATE_SCHEMA,
-                )
+                    phase=phase,
+                    log=log,
+                    final=final,
+                ),
+                result,
+            )
             async for _delta in self._stream(source):
                 pass  # the raw JSON is not shown; the card is
             _ledger(self.adv.thread_id, run["id"], phase, schema.MODERATOR_ID, moderator["model"], result, "moderator")
@@ -1182,12 +1180,17 @@ class _Runner:
             self.encoder, TextMessageStartEvent(type=EventType.TEXT_MESSAGE_START, message_id=msg_id, role="assistant")
         )
         result = speakers.TurnResult()
-        if speakers.use_scripted_replies():
-            source = speakers.scripted_turn(participant=None, phase=schema.SUMMARY, log=log, result=result, report=True)
-        else:
-            source = speakers.model_turn(
-                model=moderator["model"], messages=messages, max_output_tokens=max_out, result=result
-            )
+        source = speakers.speak(
+            speakers.TurnRequest(
+                model=moderator["model"],
+                messages=messages,
+                max_output_tokens=max_out,
+                phase=schema.SUMMARY,
+                log=log,
+                report=True,
+            ),
+            result,
+        )
         self._start_deadline(run)
         try:
             async for delta in self._stream(source):
@@ -1605,7 +1608,6 @@ def _add_usage(total: speakers.TurnResult, part: speakers.TurnResult) -> speaker
             merged[key] = int(merged.get(key) or 0) + value
     total.usage = merged
     total.model_calls += part.model_calls
-    total.scripted = total.scripted or part.scripted
     return total
 
 
@@ -1624,7 +1626,7 @@ def _usage_echo(model: str, result: speakers.TurnResult) -> dict[str, Any] | Non
 def _ledger(
     thread_id: str, run_id: str, phase: str, speaker_id: str, model: str, result: speakers.TurnResult, purpose: str
 ) -> None:
-    if result.scripted or not result.usage:
+    if not result.usage:
         return
     from app.usage.ledger import append_discussion_usage
 

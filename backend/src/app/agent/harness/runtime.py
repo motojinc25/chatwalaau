@@ -129,7 +129,7 @@ async def agent_for_thread(harness_id: str, thread_id: str, project: str = "") -
     KEEPS the session (UDR-0225 D4).
 
     Raises ``HarnessAgentError`` (via resolve/build) for an unknown id, blocking
-    warnings, DEMO_MODE or a refused project folder -- the caller surfaces that as a
+    warnings or a refused project folder -- the caller surfaces that as a
     RUN_ERROR.
     """
     key = (harness_id, thread_id)

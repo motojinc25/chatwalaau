@@ -125,7 +125,6 @@ interface RuntimeInfo {
 interface CatalogView {
   generated_at?: string
   install_enabled?: boolean
-  demo_mode?: boolean
   available?: boolean
   url_sources_enabled?: boolean
   skills_dir?: string
@@ -827,9 +826,7 @@ export function SkillsManager() {
                   {catalog && !installEnabled && (
                     <p className="mb-3 flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-500">
                       <CircleAlert className="h-3.5 w-3.5 shrink-0" />
-                      {catalog.demo_mode
-                        ? 'Demo mode: installing skills is disabled.'
-                        : 'Installing skills is switched off. Turn on "Skill installation" in App Settings to enable it.'}
+                      Installing skills is switched off. Turn on "Skill installation" in App Settings to enable it.
                     </p>
                   )}
 

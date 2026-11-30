@@ -10,8 +10,8 @@ UDR-0057), the per-model generation ``default_options`` resolved from a
 selection, and the provider-supplied hosted web search tool (when any).
 
 No new in-house seam is introduced: the returned chat client is a MAF
-``ChatClient`` (BaseChatClient), reused exactly as ``OpenAIChatClient`` and
-``DemoChatClient`` already are (UDR-0045 D1/D9).
+``ChatClient`` (BaseChatClient), reused exactly as ``OpenAIChatClient`` already is
+(UDR-0045 D1/D9).
 """
 
 from __future__ import annotations

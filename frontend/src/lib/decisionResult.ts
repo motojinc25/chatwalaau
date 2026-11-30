@@ -28,7 +28,6 @@ export interface DecisionRow {
 
 export interface DecisionTable {
   model: string | null
-  demo: boolean
   rows: DecisionRow[]
 }
 
@@ -112,7 +111,6 @@ export function parseDecisionResult(result: string | undefined): DecisionTable |
   if (rows.length === 0) return null
   return {
     model: typeof parsed.model === 'string' ? parsed.model : null,
-    demo: parsed.demo === true,
     rows,
   }
 }

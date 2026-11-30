@@ -79,7 +79,6 @@ export interface AppSettingsStatus {
   present: boolean
   valid: boolean
   error: string | null
-  demo_mode: boolean
   restart_required?: boolean
   restart_required_keys?: string[]
 }

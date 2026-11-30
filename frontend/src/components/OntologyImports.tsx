@@ -88,7 +88,6 @@ function ImportRow(props: {
   iri: string
   prefixes: PrefixDecl[]
   depth: number
-  readOnly: boolean
   onRemove?: () => void
   onMap: (iri: string) => void
   onOpenOntology: (id: string) => void
@@ -124,12 +123,12 @@ function ImportRow(props: {
           {item?.status === 'ambiguous' && ` -- matches ${item.candidates.map((c) => c.name).join(', ')}`}
         </div>
       </div>
-      {!props.readOnly && (status === 'missing' || status === 'ambiguous') && (
+      {(status === 'missing' || status === 'ambiguous') && (
         <Button variant="outline" size="sm" className="h-6 px-1.5 text-[10px]" onClick={() => props.onMap(props.iri)}>
           Map...
         </Button>
       )}
-      {!props.readOnly && props.onRemove && (
+      {props.onRemove && (
         <Button
           variant="ghost"
           size="icon"
@@ -161,7 +160,6 @@ export function ImportsDialog(props: {
   /** The IRI an added import is declared on: the ontology IRI, else the catalog IRI. */
   selfIri: string
   catalog: { id: string; name: string }[]
-  readOnly: boolean
   prefixes: PrefixDecl[]
   tab: ImportsTab
   onTabChange: (tab: ImportsTab) => void
@@ -292,7 +290,6 @@ export function ImportsDialog(props: {
                   iri={child.iri}
                   prefixes={props.prefixes}
                   depth={depth}
-                  readOnly={props.readOnly}
                   onMap={(iri) => {
                     setRows(null)
                     props.onMap(iri)
@@ -349,7 +346,6 @@ export function ImportsDialog(props: {
                       iri={m.iri}
                       prefixes={props.prefixes}
                       depth={0}
-                      readOnly={props.readOnly}
                       onRemove={() => props.onRemove(m)}
                       onMap={(iri) => {
                         setRows(null)
@@ -367,64 +363,62 @@ export function ImportsDialog(props: {
                 {n}
               </p>
             ))}
-            {!props.readOnly && (
-              <div className="space-y-2 rounded border bg-zinc-50 p-2">
-                <div>
-                  <span className={fieldLabel}>Add from the catalog</span>
-                  <div className="flex items-center gap-1">
-                    <select
-                      className="h-7 flex-1 rounded-md border bg-white px-1 text-xs"
-                      aria-label="Ontology to import"
-                      value={addId}
-                      onChange={(e) => setAddId(e.target.value)}>
-                      <option value="">Choose an ontology...</option>
-                      {candidates.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                    <Button
-                      size="sm"
-                      className="h-7 text-xs"
-                      disabled={!addId || adding}
-                      onClick={() => void addFromCatalog()}>
-                      {adding ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Plus className="mr-1 h-3 w-3" />}
-                      Add
-                    </Button>
-                  </div>
+            <div className="space-y-2 rounded border bg-zinc-50 p-2">
+              <div>
+                <span className={fieldLabel}>Add from the catalog</span>
+                <div className="flex items-center gap-1">
+                  <select
+                    className="h-7 flex-1 rounded-md border bg-white px-1 text-xs"
+                    aria-label="Ontology to import"
+                    value={addId}
+                    onChange={(e) => setAddId(e.target.value)}>
+                    <option value="">Choose an ontology...</option>
+                    {candidates.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    disabled={!addId || adding}
+                    onClick={() => void addFromCatalog()}>
+                    {adding ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Plus className="mr-1 h-3 w-3" />}
+                    Add
+                  </Button>
                 </div>
-                <div>
-                  <span className={fieldLabel}>Add by IRI</span>
-                  <div className="flex items-center gap-1">
-                    <input
-                      className={cn(fieldInput, 'flex-1')}
-                      aria-label="Import IRI"
-                      placeholder="https://example.org/ontology or prefix:name"
-                      value={addIri}
-                      onChange={(e) => setAddIri(e.target.value)}
-                    />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs"
-                      disabled={!typed}
-                      onClick={() => {
-                        if (!typed) return
-                        props.onAdd(typed)
-                        setAddIri('')
-                      }}>
-                      Add
-                    </Button>
-                  </div>
-                </div>
-                {addError && <p className="text-[11px] text-red-600">{addError}</p>}
-                <p className="text-[10px] text-zinc-500">
-                  Adding or removing an import changes this ontology (one owl:imports statement, plus the ontology
-                  header when there is none). Save to apply it; History can undo it.
-                </p>
               </div>
-            )}
+              <div>
+                <span className={fieldLabel}>Add by IRI</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    className={cn(fieldInput, 'flex-1')}
+                    aria-label="Import IRI"
+                    placeholder="https://example.org/ontology or prefix:name"
+                    value={addIri}
+                    onChange={(e) => setAddIri(e.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    disabled={!typed}
+                    onClick={() => {
+                      if (!typed) return
+                      props.onAdd(typed)
+                      setAddIri('')
+                    }}>
+                    Add
+                  </Button>
+                </div>
+              </div>
+              {addError && <p className="text-[11px] text-red-600">{addError}</p>}
+              <p className="text-[10px] text-zinc-500">
+                Adding or removing an import changes this ontology (one owl:imports statement, plus the ontology header
+                when there is none). Save to apply it; History can undo it.
+              </p>
+            </div>
           </div>
         ) : (
           <div className="space-y-2 text-xs" data-import-map>
@@ -445,7 +439,6 @@ export function ImportsDialog(props: {
                   aria-label="Import IRI"
                   placeholder="https://example.org/ontology"
                   value={row.iri}
-                  readOnly={props.readOnly}
                   onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, iri: e.target.value } : r)))}
                 />
                 <span className="text-zinc-400">means</span>
@@ -453,7 +446,6 @@ export function ImportsDialog(props: {
                   className="h-7 w-48 rounded-md border bg-white px-1 text-xs"
                   aria-label="Catalog ontology"
                   value={row.ontology_id}
-                  disabled={props.readOnly}
                   onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, ontology_id: e.target.value } : r)))}>
                   <option value="">Choose...</option>
                   {props.catalog.map((c) => (
@@ -462,21 +454,19 @@ export function ImportsDialog(props: {
                     </option>
                   ))}
                 </select>
-                {!props.readOnly && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-6 w-6 text-zinc-500 hover:text-red-600"
-                    aria-label="Remove this mapping"
-                    onClick={() => setRows(rows.filter((_, j) => j !== i))}>
-                    <Trash2 className="h-3 w-3" />
-                  </Button>
-                )}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 text-zinc-500 hover:text-red-600"
+                  aria-label="Remove this mapping"
+                  onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                  <Trash2 className="h-3 w-3" />
+                </Button>
               </div>
             ))}
             {rows && rows.length === 0 && <p className="text-zinc-500">No mappings.</p>}
             {mapError && <p className="text-[11px] text-red-600">{mapError}</p>}
-            {!props.readOnly && rows && (
+            {rows && (
               <div className="flex items-center gap-1">
                 <Button
                   variant="outline"
