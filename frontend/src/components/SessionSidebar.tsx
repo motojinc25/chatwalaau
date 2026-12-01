@@ -1647,7 +1647,7 @@ export function SessionSidebar({
           The sequence groups by what an operator is doing rather than by subsystem
           age: who answers (Agents, Skills, MCP, Ontology), what it works on (Files,
           Pipeline, Webhooks, Cron), what it remembers and spent (Memory, Usage), then
-          configuration (App Settings) and About. Earlier entries survive inline
+          configuration (API Keys, App Settings) and About. Earlier entries survive inline
           longest, so the ones that are never gated and least often needed sit at the
           end -- About is last because it is the one entry that is never gated, which
           makes it the one position an operator can always predict. */}
@@ -1684,11 +1684,6 @@ export function SessionSidebar({
             // composer. Self-probing, like the other manager triggers.
             ...(show('sidebar.mcpTools')
               ? [{ id: 'mcp', label: 'MCP Servers', icon: <Plug className="h-4 w-4" />, node: <McpToolManager /> }]
-              : []),
-            // 3b. API key management (CTR-0284, PRP-0253): self-probing -- renders only for a
-            // caller allowed to manage keys (UDR-0234 D7). Wide-only like the other managers.
-            ...(show('sidebar.apiKeys')
-              ? [{ id: 'apiKeys', label: 'API Keys', icon: <KeyRound className="h-4 w-4" />, node: <ApiKeysManager /> }]
               : []),
             // 4. Ontology manager (CTR-0173, PRP-0105): ONTOLOGY_ENABLED probe.
             ...(ontologyAvailable && show('sidebar.ontology')
@@ -1849,6 +1844,11 @@ export function SessionSidebar({
                     ),
                   },
                 ]
+              : []),
+            // 10b. API key management (CTR-0284, PRP-0253; v0.230.1 next to App Settings): self-probing -- renders only for a
+            // caller allowed to manage keys (UDR-0234 D7). Wide-only like the other managers.
+            ...(show('sidebar.apiKeys')
+              ? [{ id: 'apiKeys', label: 'API Keys', icon: <KeyRound className="h-4 w-4" />, node: <ApiKeysManager /> }]
               : []),
             // 11. App Settings (CTR-0176, PRP-0111): self-probing icon.
             ...(show('sidebar.appSettings')
