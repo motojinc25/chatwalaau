@@ -102,6 +102,7 @@ export function ChatPage() {
     hasMoreSessions,
     // Folder-aware chat (PRP-0196, UDR-0178).
     currentFolderId,
+    currentChatStored,
     currentHarnessProject,
     pendingFolderId,
     confirmSessionFolder,
@@ -230,6 +231,12 @@ export function ChatPage() {
     setRevealFolderRequest((prev) => ({ folderId: cueFolder.id, nonce: (prev?.nonce ?? 0) + 1 }))
   }, [cueFolder, setSidebarOpen])
   const clearRevealRequest = useCallback(() => setRevealFolderRequest(null), [])
+  // The open chat the sidebar scrolls to (PRP-0272, UDR-0253 D1): only a stored chat, never a
+  // temporary one, a new one without a record, or one whose load failed.
+  const revealChat = useMemo(
+    () => (temp.isTemporary || loadFailed || !currentChatStored ? null : { threadId, folderId: currentFolderId }),
+    [temp.isTemporary, loadFailed, currentChatStored, threadId, currentFolderId],
+  )
   const folderBadge =
     folderCue.badge && cueFolder && !loadingChat ? <FolderBadge folder={cueFolder} onReveal={revealCueFolder} /> : null
 
@@ -303,6 +310,7 @@ export function ChatPage() {
       temporaryActive={temp.isTemporary}
       revealFolderRequest={revealFolderRequest}
       onRevealHandled={clearRevealRequest}
+      revealChat={revealChat}
       onClose={() => setSidebarOpen(false)}
       hasMoreSessions={hasMoreSessions}
       isLoadingMoreSessions={isLoadingMoreSessions}

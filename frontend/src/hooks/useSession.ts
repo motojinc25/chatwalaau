@@ -1216,6 +1216,8 @@ export function useSession() {
     createSession,
     /** The open chat's folder id (PRP-0196, UDR-0178 D1), or null. */
     currentFolderId: openFolder && openFolder.threadId === threadId ? openFolder.folderId : null,
+    /** The open chat has a stored record (its history loaded, or its folder chat was created), PRP-0272 D1. */
+    currentChatStored: openFolder !== null && openFolder.threadId === threadId && !openFolder.pending,
     // PRP-0244: the stored harness project folder of the open chat (null: never chosen).
     currentHarnessProject:
       openHarnessProject && openHarnessProject.threadId === threadId ? openHarnessProject.project : null,

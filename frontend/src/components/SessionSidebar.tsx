@@ -110,6 +110,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/hooks/useAuth'
 import { usePrivacyScreen } from '@/hooks/usePrivacyScreen'
+import { type RevealTarget, useRevealActiveChat } from '@/hooks/useRevealActiveChat'
 import { formatSessionDateTime } from '@/lib/datetime'
 import { FOLDER_COLOR_CLASSES, folderColorClasses } from '@/lib/folderColors'
 import { type EntryId, isEntryVisible, useChatSurfaceTier } from '@/lib/narrowSurface'
@@ -169,6 +170,11 @@ interface SessionSidebarProps {
    */
   revealFolderRequest?: { folderId: string; nonce: number } | null
   onRevealHandled?: () => void
+  /**
+   * The open chat the list scrolls to (PRP-0272, UDR-0253): null for a temporary chat, a new
+   * chat without a record, or a chat that could not be loaded.
+   */
+  revealChat?: RevealTarget | null
   onClose: () => void
   /**
    * Session list pagination (CTR-0016 v6, PRP-0112 Part 4 / UDR-0091 D3+D4).
@@ -423,7 +429,8 @@ const SessionRow = memo(function SessionRow({
         event.dataTransfer.setData('text/plain', url)
         onDragStart(session.thread_id)
       }}
-      onDragEnd={onDragEnd}>
+      onDragEnd={onDragEnd}
+      data-thread-id={session.thread_id}>
       {rename ? (
         <div className="min-w-0 flex-1">
           <Input
@@ -444,6 +451,7 @@ const SessionRow = memo(function SessionRow({
           href={sessionAddress(session.thread_id)}
           rel="noopener"
           draggable={false}
+          aria-current={isActive ? 'page' : undefined}
           className="block min-w-0 flex-1 cursor-pointer text-left text-inherit no-underline"
           onClick={(event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -940,6 +948,7 @@ export function SessionSidebar({
   temporaryActive = false,
   revealFolderRequest,
   onRevealHandled,
+  revealChat = null,
   onClose,
   hasMoreSessions,
   isLoadingMoreSessions,
@@ -991,6 +1000,8 @@ export function SessionSidebar({
   // bounds the DOM to what the user actually scrolled to, so no virtualization
   // dependency is needed (UDR-0050's deferral upheld).
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
+  // The list's scroll container: the open chat is revealed inside it (PRP-0272, UDR-0253 D3).
+  const listRef = useRef<HTMLDivElement>(null)
   const renameRef = useRef<HTMLInputElement>(null)
   const folderNameRef = useRef<HTMLInputElement>(null)
   // Session Import file picker (PRP-0084, CTR-0016 v4).
@@ -1254,6 +1265,36 @@ export function SessionSidebar({
     })
   }, [])
 
+  /** Open the Chats section without toggling it closed. */
+  const expandChats = useCallback(() => {
+    setCollapsedSections((prev) => {
+      if (!prev.has('chats')) return prev
+      const next = new Set(prev)
+      next.delete('chats')
+      return next
+    })
+  }, [])
+
+  // Scroll to the open chat (PRP-0272, UDR-0253): when the sidebar opens and when the chat changes
+  // from outside the list. A row click goes through markRowClick, so that switch never moves the list.
+  const markRowClick = useRevealActiveChat({
+    target: revealChat,
+    listRef,
+    rowsVersion: sessions,
+    hasMoreSessions,
+    isLoadingMoreSessions,
+    onLoadMoreSessions,
+    openFolder: expandFolder,
+    openChats: expandChats,
+  })
+  const handleRowSwitch = useCallback(
+    (threadId: string) => {
+      markRowClick(threadId)
+      onSwitch(threadId)
+    },
+    [markRowClick, onSwitch],
+  )
+
   // "New chat in folder" (PRP-0196): the folder opens so the new chat shows up inside it.
   const handleCreateInFolder = useMemo(
     () =>
@@ -1401,7 +1442,7 @@ export function SessionSidebar({
         exportBusy={exportingThreadId !== null}
         folders={folders}
         rename={renamingId === session.thread_id ? renameEditor : undefined}
-        onSwitch={onSwitch}
+        onSwitch={handleRowSwitch}
         onPin={onPin}
         onArchive={handleArchive}
         onExport={onExport}
@@ -1425,7 +1466,7 @@ export function SessionSidebar({
       onMoveToFolder,
       onPin,
       onRegenerateTitle,
-      onSwitch,
+      handleRowSwitch,
       renameEditor,
       renamingId,
       startRename,
@@ -1506,7 +1547,7 @@ export function SessionSidebar({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div ref={listRef} className="flex-1 overflow-y-auto">
         <section className="border-b border-border/50 py-2">
           <SectionHeader
             icon={<FolderOpen className="h-3.5 w-3.5" />}
