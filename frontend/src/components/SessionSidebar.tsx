@@ -1072,7 +1072,11 @@ export function SessionSidebar({
   // modes the button is hidden.
   const auth = useAuth()
   const showLogout = auth.mode === 'login-required' && auth.authenticated
+  // PRP-0273 (CTR-0096 v4): Sign out sits next to +, so it asks first.
+  const [signOutOpen, setSignOutOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const handleLogout = useCallback(async () => {
+    setSigningOut(true)
     await auth.logout()
     window.location.assign('/login')
   }, [auth])
@@ -1503,14 +1507,20 @@ export function SessionSidebar({
             size="icon"
             className={headerControl}
             onClick={() => setSearchOpen(true)}
-            aria-label="Search sessions">
+            aria-label="Search sessions"
+            title="Search chats">
             <Search className="h-4 w-4" />
           </Button>
           {onCreateDiscussion ? (
             // PRP-0232 (operator Q6): New opens a menu -- a chat, or an AI discussion.
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className={headerControl} aria-label="New session">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={headerControl}
+                  aria-label="New session"
+                  title="New chat or discussion">
                   <Plus className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -1526,7 +1536,13 @@ export function SessionSidebar({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <Button variant="ghost" size="icon" className={headerControl} onClick={onCreate} aria-label="New session">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={headerControl}
+              onClick={onCreate}
+              aria-label="New session"
+              title="New chat">
               <Plus className="h-4 w-4" />
             </Button>
           )}
@@ -1535,13 +1551,19 @@ export function SessionSidebar({
               variant="ghost"
               size="icon"
               className={headerControl}
-              onClick={handleLogout}
+              onClick={() => setSignOutOpen(true)}
               aria-label="Sign out"
               title={auth.username ? `Sign out (${auth.username})` : 'Sign out'}>
               <LogOut className="h-4 w-4" />
             </Button>
           )}
-          <Button variant="ghost" size="icon" className={headerControl} onClick={onClose} aria-label="Close sidebar">
+          <Button
+            variant="ghost"
+            size="icon"
+            className={headerControl}
+            onClick={onClose}
+            aria-label="Close sidebar"
+            title="Close sidebar">
             <X className="h-4 w-4" />
           </Button>
         </div>
@@ -1560,6 +1582,7 @@ export function SessionSidebar({
               className="h-7 w-7"
               onClick={() => setCreateFolderOpen(true)}
               aria-label="Create folder"
+              title="Create folder"
               disabled={creatingFolder}>
               {creatingFolder ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderPlus className="h-4 w-4" />}
             </Button>
@@ -1922,6 +1945,37 @@ export function SessionSidebar({
           ]}
         />
       </div>
+
+      <AlertDialog open={signOutOpen} onOpenChange={(open) => !signingOut && setSignOutOpen(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign out?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {auth.username ? `You are signed in as ${redact(auth.username, 'auth:username')}. ` : ''}
+              Unsent text will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={signingOut}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={signingOut}
+              onClick={(event) => {
+                // Stay open until the login page replaces this one.
+                event.preventDefault()
+                void handleLogout()
+              }}>
+              {signingOut ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Signing out...
+                </>
+              ) : (
+                'Sign out'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>

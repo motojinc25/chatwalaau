@@ -401,7 +401,8 @@ export function ChatPage() {
                   size="icon"
                   className="h-10 w-10"
                   onClick={() => setSidebarOpen(true)}
-                  aria-label="Open sessions">
+                  aria-label="Open sessions"
+                  title="Open sidebar">
                   <Menu className="h-5 w-5" />
                 </Button>
                 {/* Folder badge (PRP-0196): between the sidebar button and the toggles. */}
@@ -416,7 +417,8 @@ export function ChatPage() {
                     size="icon"
                     className="absolute left-3 top-3 z-10 h-8 w-8"
                     onClick={() => setSidebarOpen(true)}
-                    aria-label="Open sessions">
+                    aria-label="Open sessions"
+                    title="Open sidebar">
                     <Menu className="h-4 w-4" />
                   </Button>
                 )}
