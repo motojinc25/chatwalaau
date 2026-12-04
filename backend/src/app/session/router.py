@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from app.auth import verify_api_key
 from app.core.config import settings
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import index_store
+from app.session import index_store, translation
 from app.session.bundle import BundleValidationError, import_bundle, write_export_bundle
 from app.session.storage import (
     DEFAULT_FOLDER_COLOR,
@@ -545,6 +545,16 @@ async def lookup_sessions(ids: str = "") -> dict[str, Any]:
     return {"found": found, "missing": missing}
 
 
+def _search_snippet(text: str, q: str, lower_q: str) -> str:
+    """The text around the first match, or "" when there is none."""
+    pos = text.lower().find(lower_q)
+    if pos == -1:
+        return ""
+    start = max(0, pos - 40)
+    end = min(len(text), pos + len(q) + 80)
+    return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
 @router.get("/search")
 async def search_sessions(q: str = "") -> list[dict[str, Any]]:
     """Search sessions by message content (full-text) and title.
@@ -584,15 +594,17 @@ async def search_sessions(q: str = "") -> list[dict[str, Any]]:
                     text = c.get("text", "")
                     if not isinstance(text, str):
                         continue
-                    lower_text = text.lower()
-                    pos = lower_text.find(lower_q)
-                    if pos != -1:
-                        start = max(0, pos - 40)
-                        end = min(len(text), pos + len(q) + 80)
-                        snippet = ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
+                    snippet = _search_snippet(text, q, lower_q)
+                    if snippet:
                         break
                 if snippet:
                     break
+
+        # Then in translated answers (PRP-0274, UDR-0254 D7)
+        if not snippet:
+            snippet = next(
+                (s for s in (_search_snippet(t, q, lower_q) for t in translation.searchable_texts(data)) if s), ""
+            )
 
         if snippet:
             results.append(
@@ -944,6 +956,8 @@ async def save_messages(thread_id: str, body: SaveMessagesRequest) -> dict[str, 
         data["updated_at"] = now
         data["message_count"] = len(existing)
         data["image_count"] = _count_images(existing)
+        # Here and not in truncate: an assistant edit truncates and saves the same id again.
+        translation.prune(data)
         if not data.get("title"):
             for m in fresh:
                 if m["role"] == "user":
@@ -1115,6 +1129,7 @@ async def delete_message(thread_id: str, index: int, expected_id: str | None = N
         data["message_count"] = len(messages)
         data["image_count"] = _count_images(messages)
         data["updated_at"] = datetime.now(UTC).isoformat()
+        translation.prune(data)
         return True
 
     data = _update_session_or_error(thread_id, remove)
@@ -1182,6 +1197,10 @@ async def fork_session(thread_id: str, body: ForkRequest) -> dict[str, Any]:
             new_data[field] = data[field]
     if title:
         new_data["auto_title_done"] = True
+    # The translations of the answers the branch keeps (PRP-0274, UDR-0254 D6).
+    translations = translation.kept_translations(data, forked_messages)
+    if translations:
+        new_data["translations"] = rewrite_upload_refs(translations, thread_id, new_thread_id)
     cursor = data.get("memory_extracted_index")
     if isinstance(cursor, int) and not isinstance(cursor, bool):
         user_turns = sum(1 for m in forked_messages if m.get("role") == "user")

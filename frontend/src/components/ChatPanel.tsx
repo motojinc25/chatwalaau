@@ -30,6 +30,7 @@ import { SaveAsTemplateDialog } from '@/components/templates/SaveAsTemplateDialo
 import { EMPTY_WORKFLOW_RUN, reduceWorkflowEvent, type WorkflowRunState } from '@/components/WorkflowProgressPanel'
 import { WorkflowRunCanvas } from '@/components/WorkflowRunCanvas'
 import { useActiveModel } from '@/hooks/useActiveModel'
+import type { UpdateTranslations } from '@/hooks/useAnswerTranslation'
 import { useChat } from '@/hooks/useChat'
 import { useChatScroll } from '@/hooks/useChatScroll'
 import { useDiscussion } from '@/hooks/useDiscussion'
@@ -314,6 +315,16 @@ export function ChatPanel({
     // PRP-0174 / UDR-0156 D4: a reply / edit / delete that could not be saved.
     onPersistError: useCallback((message: string) => setNotification({ type: 'error', message }), []),
   })
+
+  // A finished or deleted translation of an answer (CTR-0296, PRP-0274). The server stored it;
+  // this only updates what is shown.
+  const handleTranslations = useCallback<UpdateTranslations>(
+    (messageId, update) =>
+      upsertMessage(messageId, (current) =>
+        current ? { ...current, translations: update(current.translations ?? []) } : null,
+      ),
+    [upsertMessage],
+  )
 
   // The composer's project folder entry (PRP-0244, CTR-0221 v3): a harness run-target, the
   // /chat surface and a workspace. Disabled while a turn runs (UDR-0225 D4).
@@ -974,6 +985,8 @@ export function ChatPanel({
                     onRegenerateAssistant={msg.discussion ? undefined : regenerateAssistantMessage}
                     onDelete={msg.discussion ? undefined : deleteMessage}
                     onBranch={onBranchFromMessage}
+                    translateThreadId={msg.discussion ? undefined : threadId}
+                    onTranslations={handleTranslations}
                     onSaveAsTemplate={show('message.saveAsTemplate') ? handleSaveAsTemplate : undefined}
                     onMaskEdit={show('message.maskEdit') ? handleMaskEdit : undefined}
                     onPaintEdit={show('message.paintEdit') ? handlePaintEditFromHistory : undefined}

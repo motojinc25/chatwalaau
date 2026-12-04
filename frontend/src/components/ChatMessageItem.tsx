@@ -11,6 +11,7 @@ import {
   FileText as FileTextIcon,
   GitBranch,
   GlobeLock,
+  Languages,
   Loader2,
   Pencil,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { type KeyboardEvent, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { AnswerPager, TranslateDialog } from '@/components/AnswerTranslation'
 import { AuthedImage } from '@/components/AuthedImage'
 import { DecisionResults } from '@/components/DecisionResults'
 import { DiscussionSpeakerTag, speakerColor } from '@/components/DiscussionParts'
@@ -54,9 +56,11 @@ import {
 } from '@/components/ui/dialog'
 import { WeatherToolResults } from '@/components/WeatherCard'
 import { WorkflowProgressPanel, type WorkflowRunState } from '@/components/WorkflowProgressPanel'
+import { type UpdateTranslations, useAnswerTranslation } from '@/hooks/useAnswerTranslation'
 import { usePrivacyScreen } from '@/hooks/usePrivacyScreen'
 import { lazyWithReload } from '@/lib/lazy-with-reload'
 import { useChatSurfaceTier } from '@/lib/narrowSurface'
+import { type Language, languageKey, textDirection } from '@/lib/translation'
 import { openUploadFullSize } from '@/lib/uploads'
 import { splitUserFences, tidyTextSegment } from '@/lib/userFences'
 import { cn } from '@/lib/utils'
@@ -136,6 +140,9 @@ interface ChatMessageItemProps {
   workflowRun?: WorkflowRunState
   /** Opens the detached run canvas for this run (CTR-0187, PRP-0123). */
   onOpenWorkflowCanvas?: () => void
+  /** The chat whose answers can be translated (CTR-0296, PRP-0274); absent = no Translate. */
+  translateThreadId?: string
+  onTranslations?: UpdateTranslations
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -425,6 +432,8 @@ function ChatMessageItemImpl({
   memoryLikeStatus,
   workflowRun,
   onOpenWorkflowCanvas,
+  translateThreadId,
+  onTranslations,
 }: ChatMessageItemProps) {
   const isUser = message.role === 'user'
   const hasTextContent = message.content != null && message.content.trim().length > 0
@@ -442,6 +451,30 @@ function ChatMessageItemImpl({
   // folds (D3); the state reaches the sections through context (D7).
   const fold = useHeadingFold()
   const foldHeadings = !isUser && !message.structured
+  // Translated pages of this answer (CTR-0296, PRP-0274). Copy and TTS use the shown page; the
+  // conversation always uses the original.
+  const translation = useAnswerTranslation(translateThreadId, message, onTranslations)
+  const translatedPage = !isUser && translation.index > 0 ? translation.page : null
+  const shownText = translatedPage ? translatedPage.text : message.content
+  const shownMessage = translatedPage
+    ? { ...message, id: `${message.id}:${translatedPage.stored?.id ?? translatedPage.key}`, content: shownText }
+    : message
+  const canTranslate =
+    !isUser &&
+    Boolean(translateThreadId && onTranslations) &&
+    !message.localId &&
+    !message.structured &&
+    !message.streamLost &&
+    !message.modelRefusal &&
+    !message.live?.provisional &&
+    hasTextContent
+  const [translateOpen, setTranslateOpen] = useState(false)
+  const handlePickLanguage = (language: Language) => {
+    setTranslateOpen(false)
+    const key = languageKey(language)
+    if (translation.pages.some((p) => p.key === key)) translation.show(key)
+    else void translation.start(language)
+  }
   // Deleting a message does NOT delete its uploads -- the PNG and the editable
   // paint scene (CTR-0161) stay on disk. But the message is the ONLY route to
   // them: the re-edit affordance lives on it, so once it is gone the drawing is
@@ -797,10 +830,24 @@ function ChatMessageItemImpl({
                   message.discussion?.status === 'interrupted' && 'opacity-60',
                 )}>
                 <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
-                  <MarkdownRenderer
-                    content={message.structured ? toJsonCodeFence(message.content) : message.content}
-                    foldHeadings={foldHeadings}
-                  />
+                  {translatedPage ? (
+                    <div
+                      key={translatedPage.key}
+                      dir={textDirection(translatedPage.lang)}
+                      lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
+                      data-testid="translated-answer">
+                      {shownText ? (
+                        <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
+                      ) : (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                      )}
+                    </div>
+                  ) : (
+                    <MarkdownRenderer
+                      content={message.structured ? toJsonCodeFence(message.content) : message.content}
+                      foldHeadings={foldHeadings}
+                    />
+                  )}
                 </HeadingFoldContext.Provider>
               </div>
             ) : (
@@ -897,6 +944,7 @@ function ChatMessageItemImpl({
                 workflow may pause between nodes / while an agent node thinks, which
                 would otherwise look finished). */}
             {!isUser && <LiveBadge message={message} />}
+            <AnswerPager state={translation} original={message.content} />
             {!isUser && isLoading && hasTextContent && (
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/70">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -919,7 +967,7 @@ function ChatMessageItemImpl({
               on the clipboard and reappears at the next paste, on the same shared
               screen. Assistant messages are not redacted and copy unchanged.
             */}
-            <CopyButton text={isUser ? redact(message.content, `msg:${message.id}`) : message.content} />
+            <CopyButton text={isUser ? redact(message.content, `msg:${message.id}`) : shownText} />
             {/*
               Collapse all / Expand all (CTR-0018 v1.5, PRP-0197, UDR-0179 D6). Shown
               only when the answer has enough fold sections. Collapse all folds every
@@ -939,8 +987,20 @@ function ChatMessageItemImpl({
             {onToggleMemoryLike && (
               <MemoryLikeButton messageIndex={messageIndex} status={memoryLikeStatus} onToggle={onToggleMemoryLike} />
             )}
-            {tts && <TTSPlayButton message={message} tts={tts} />}
-            {tts && <TTSDownloadButton message={message} messageIndex={messageIndex} tts={tts} />}
+            {canTranslate && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                disabled={translation.isRunning}
+                onClick={() => setTranslateOpen(true)}
+                title="Translate"
+                aria-label="Translate">
+                <Languages className="h-3 w-3" />
+              </Button>
+            )}
+            {tts && <TTSPlayButton message={shownMessage} tts={tts} />}
+            {tts && <TTSDownloadButton message={shownMessage} messageIndex={messageIndex} tts={tts} />}
             {/*
               The edit modal is DISABLED, not redacted, for a user message while
               Privacy Screen is on (CTR-0190 / UDR-0107 D6). Redacting an editable
@@ -949,7 +1009,8 @@ function ChatMessageItemImpl({
               the affordance goes away for as long as the mode is on. An assistant
               message is not redacted and stays editable.
             */}
-            {(isUser ? onEditUser && !redacted : onEditAssistant) && (
+            {/* Edit, Regenerate and Delete act on the original, so they are offered on its page only. */}
+            {(isUser ? onEditUser && !redacted : onEditAssistant && !translatedPage) && (
               <Button
                 variant="ghost"
                 size="icon"
@@ -974,7 +1035,7 @@ function ChatMessageItemImpl({
             {/* Not on a lost or refused reply: its turn is unsaved, so a regenerate would save
                 the new reply without its user message (UDR-0214 D4, UDR-0220 D4) -- the
                 notice's Retry is used. */}
-            {!isUser && onRegenerateAssistant && !message.streamLost && !message.modelRefusal && (
+            {!isUser && onRegenerateAssistant && !translatedPage && !message.streamLost && !message.modelRefusal && (
               <div className="relative flex items-center">
                 <Button
                   variant="ghost"
@@ -998,7 +1059,7 @@ function ChatMessageItemImpl({
                 <GitBranch className="h-3 w-3" />
               </Button>
             )}
-            {onDelete && (
+            {onDelete && !translatedPage && (
               <Button
                 variant="ghost"
                 size="icon"
@@ -1093,6 +1154,15 @@ function ChatMessageItemImpl({
 
         {!isUser && message.usage?.turn && (
           <TokenUsageDialog usage={message.usage} open={usageDetailOpen} onOpenChange={setUsageDetailOpen} />
+        )}
+
+        {canTranslate && (
+          <TranslateDialog
+            open={translateOpen}
+            onOpenChange={setTranslateOpen}
+            existing={translation.pages.slice(1).map((p) => p.key)}
+            onPick={handlePickLanguage}
+          />
         )}
 
         <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>

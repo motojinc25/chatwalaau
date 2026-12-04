@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { isNarrowViewport } from '@/hooks/useViewportTier'
+import { parseTranslations } from '@/lib/translation'
 import {
   type ActivityEntry,
   type ChatMessage,
@@ -109,8 +110,10 @@ function normalizeFolders(data: unknown): SessionFolder[] {
  * MAF stores: { role, contents: [{ type: "text", text: "..." }] }
  * Legacy sessions may use "text_content" / "reasoning_content" type names.
  */
-function convertMafMessages(mafMessages: Record<string, unknown>[]): ChatMessage[] {
+function convertMafMessages(mafMessages: Record<string, unknown>[], translations?: unknown): ChatMessage[] {
   const result: ChatMessage[] = []
+  // Beside the messages, keyed by message id (CTR-0295, UDR-0254 D1).
+  const pagesById = (translations && typeof translations === 'object' ? translations : {}) as Record<string, unknown>
   for (const msg of mafMessages) {
     const role = msg.role as string
     if (role !== 'user' && role !== 'assistant') continue
@@ -165,11 +168,16 @@ function convertMafMessages(mafMessages: Record<string, unknown>[]): ChatMessage
       }))
     }
 
+    const storedId = typeof msg.message_id === 'string' ? msg.message_id : undefined
+    const pages = storedId && role === 'assistant' ? parseTranslations(pagesById[storedId]) : []
+
     result.push({
       id: (msg.message_id as string) ?? crypto.randomUUID(),
       role: role as 'user' | 'assistant',
       content: text,
       createdAt: new Date().toISOString(),
+      ...(pages.length > 0 ? { translations: pages } : {}),
+      ...(storedId ? {} : { localId: true }),
       ...(reasoningBlocks.length > 0 ? { reasoningBlocks } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -247,7 +255,12 @@ export async function fetchSessionMessages(threadId: string, signal?: AbortSigna
         const folderId = typeof data.folder_id === 'string' && data.folder_id ? data.folder_id : null
         // The chat's harness project folder (PRP-0244, UDR-0225 D1); null when never chosen.
         const harnessProject = typeof data.harness_project === 'string' ? data.harness_project : null
-        return { status: 'ok', messages: convertMafMessages(data.messages ?? []), folderId, harnessProject }
+        return {
+          status: 'ok',
+          messages: convertMafMessages(data.messages ?? [], data.translations),
+          folderId,
+          harnessProject,
+        }
       }
       if (res.status === 404) return { status: 'not_found' }
     } catch {

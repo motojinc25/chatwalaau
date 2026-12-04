@@ -229,11 +229,26 @@ export interface McpAppEvent {
  */
 export type LostReplyRetry = 'send' | 'regenerate' | null
 
+/** A stored translation of an answer (CTR-0295, PRP-0274): shown only, never model context. */
+export interface AnswerTranslation {
+  id: string
+  /** BCP 47 code, or `x:<name>` for a language the user typed. */
+  lang: string
+  name: string
+  text: string
+  model: string
+  source_hash: string
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   createdAt: string
+  /** Translations of this answer (CTR-0295, PRP-0274). */
+  translations?: AnswerTranslation[]
+  /** The stored message has no id (Teams, the OpenAI API, old chats): `id` is this tab's own. */
+  localId?: boolean
   toolCalls?: ToolCall[]
   reasoningBlocks?: ReasoningBlock[]
   activityLog?: ActivityEntry[]

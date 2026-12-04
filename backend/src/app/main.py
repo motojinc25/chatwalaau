@@ -106,6 +106,7 @@ from app.openai_api.router import register_openai_api
 from app.paint.router import router as paint_router
 from app.prompt_templates.router import router as templates_router
 from app.session.router import router as session_router
+from app.session.translation_router import router as translation_router
 from app.stt.router import router as stt_router
 from app.tts.router import router as tts_router
 from app.upload.router import router as upload_router
@@ -620,6 +621,7 @@ app.include_router(memory_editor_router)
 
 # Session management API (CTR-0015)
 app.include_router(session_router)
+app.include_router(translation_router)
 
 # AI Discussion API and phase stream (CTR-0272 / CTR-0273, PRP-0232, UDR-0215). Always mounted:
 # a discussion needs a chat model like any chat, and every endpoint consumes CTR-0083.

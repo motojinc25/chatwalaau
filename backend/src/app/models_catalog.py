@@ -237,6 +237,12 @@ TASK_ROLES: tuple[TaskRole, ...] = (
         "Live delegation",
         "Runs the work a Live voice conversation delegates, with the selected agent's tools.",
     ),
+    # PRP-0274 (UDR-0254 D3). Unset -> the model that wrote the answer.
+    TaskRole(
+        "answer_translation",
+        "Answer translation",
+        "Translates an answer into another language for display.",
+    ),
 )
 
 _TASK_ROLE_KEYS: frozenset[str] = frozenset(r.key for r in TASK_ROLES)
