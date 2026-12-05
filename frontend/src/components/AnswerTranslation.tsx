@@ -29,6 +29,22 @@ import {
 import { cn } from '@/lib/utils'
 import type { AnswerTranslation } from '@/types/chat'
 
+export const TRANSLATE_FROM_ORIGINAL = 'Translations are made from the original. Go to the original to translate.'
+
+/** Shown when Translate is pressed on a translated page (UDR-0254 D8). */
+export function TranslateHint({ onShowOriginal }: { onShowOriginal: () => void }) {
+  return (
+    <div
+      role="status"
+      className="mt-1 flex flex-wrap items-center gap-2 rounded-md border px-3 py-1.5 text-xs text-muted-foreground">
+      <span>{TRANSLATE_FROM_ORIGINAL}</span>
+      <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={onShowOriginal}>
+        Show the original
+      </Button>
+    </div>
+  )
+}
+
 /** Language picker (CTR-0296, PRP-0274): suggestions on top, then the list, with a search box. */
 export function TranslateDialog({
   open,
@@ -214,7 +230,7 @@ export function AnswerPager({ state, original }: { state: AnswerTranslationState
                     native: pageLabel(stored),
                   })
                 }
-                title="Translate again"
+                title="Translate again from the original"
                 aria-label="Translate again">
                 <RefreshCw className="h-3 w-3" />
               </Button>

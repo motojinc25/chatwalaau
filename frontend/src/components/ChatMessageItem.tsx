@@ -22,7 +22,7 @@ import {
   Volume2,
 } from 'lucide-react'
 import { type KeyboardEvent, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { AnswerPager, TranslateDialog } from '@/components/AnswerTranslation'
+import { AnswerPager, TRANSLATE_FROM_ORIGINAL, TranslateDialog, TranslateHint } from '@/components/AnswerTranslation'
 import { AuthedImage } from '@/components/AuthedImage'
 import { DecisionResults } from '@/components/DecisionResults'
 import { DiscussionSpeakerTag, speakerColor } from '@/components/DiscussionParts'
@@ -469,6 +469,11 @@ function ChatMessageItemImpl({
     !message.live?.provisional &&
     hasTextContent
   const [translateOpen, setTranslateOpen] = useState(false)
+  // A translation is always made from the original, so it is asked for there only (UDR-0254 D8).
+  const [translateHint, setTranslateHint] = useState(false)
+  const shownPage = translation.page.key
+  // biome-ignore lint/correctness/useExhaustiveDependencies: turning the page clears the hint
+  useEffect(() => setTranslateHint(false), [shownPage])
   const handlePickLanguage = (language: Language) => {
     setTranslateOpen(false)
     const key = languageKey(language)
@@ -945,6 +950,9 @@ function ChatMessageItemImpl({
                 would otherwise look finished). */}
             {!isUser && <LiveBadge message={message} />}
             <AnswerPager state={translation} original={message.content} />
+            {translateHint && translatedPage && (
+              <TranslateHint onShowOriginal={() => translation.show(translation.pages[0].key)} />
+            )}
             {!isUser && isLoading && hasTextContent && (
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/70">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -991,10 +999,15 @@ function ChatMessageItemImpl({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                disabled={translation.isRunning}
-                onClick={() => setTranslateOpen(true)}
-                title="Translate"
+                className={cn(
+                  'h-6 w-6 text-muted-foreground hover:text-foreground',
+                  translatedPage && 'cursor-not-allowed opacity-40 hover:text-muted-foreground',
+                )}
+                disabled={translation.isRunning && !translatedPage}
+                // Not `disabled` on a translated page: the button still says why (UDR-0254 D8).
+                aria-disabled={translatedPage ? true : undefined}
+                onClick={() => (translatedPage ? setTranslateHint(true) : setTranslateOpen(true))}
+                title={translatedPage ? TRANSLATE_FROM_ORIGINAL : 'Translate'}
                 aria-label="Translate">
                 <Languages className="h-3 w-3" />
               </Button>
