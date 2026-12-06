@@ -86,7 +86,7 @@ def _suppress_experimental_warnings_unless_opted_in() -> None:
 
 _suppress_experimental_warnings_unless_opted_in()
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -95,6 +95,7 @@ from app import providers
 from app.agui.agent_factory import create_agent_registry
 from app.agui.endpoint import register_agui_endpoints
 from app.api_keys.router import router as api_keys_router
+from app.auth import verify_api_key
 from app.auth.web_auth import router as web_auth_router
 from app.core.config import settings
 from app.core.version import get_app_version
@@ -840,7 +841,7 @@ register_openai_api(app, agent_registry=agent_registry)
 
 
 # Model info endpoint (CTR-0041, CTR-0069, PRP-0035)
-@app.get("/api/model", tags=["Model"])
+@app.get("/api/model", tags=["Model"], dependencies=[Depends(verify_api_key)])
 async def get_model_info():
     """Return model configuration for frontend model selector and context window display."""
     return {
@@ -958,7 +959,7 @@ def _active_agent_info() -> dict:
 
 
 # MCP Apps config endpoint (CTR-0066, PRP-0034)
-@app.get("/api/mcp-apps/config", tags=["MCP Apps"])
+@app.get("/api/mcp-apps/config", tags=["MCP Apps"], dependencies=[Depends(verify_api_key)])
 async def get_mcp_apps_config():
     """Return MCP Apps configuration for frontend sandbox proxy discovery.
 

@@ -79,7 +79,7 @@ async def rpc_proxy(server_name: str, request: RpcRequest):
         raise HTTPException(status_code=502, detail=f"MCP server error: {e!s}") from e
 
 
-@router.get("/html/{thread_id}/{filename}")
+@router.get("/html/{thread_id}/{filename}", dependencies=[Depends(verify_api_key)])
 async def serve_app_html(thread_id: str, filename: str):
     """Serve stored MCP App HTML for iframe loading."""
     html = read_app_html(thread_id, filename)

@@ -301,7 +301,7 @@ def _update_session_or_error(thread_id: str, mutate: SessionMutator) -> dict[str
     return data
 
 
-@router.get("/folders")
+@router.get("/folders", dependencies=[Depends(verify_api_key)])
 async def list_folders() -> list[dict[str, Any]]:
     """List folder records, sorted by manual order ascending (CTR-0015 v1.12).
 
@@ -467,7 +467,7 @@ def sort_sessions(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*pinned, *unpinned]
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(verify_api_key)])
 async def list_sessions(
     response: Response,
     limit: int | None = None,
@@ -555,7 +555,7 @@ def _search_snippet(text: str, q: str, lower_q: str) -> str:
     return ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
 
 
-@router.get("/search")
+@router.get("/search", dependencies=[Depends(verify_api_key)])
 async def search_sessions(q: str = "") -> list[dict[str, Any]]:
     """Search sessions by message content (full-text) and title.
 
@@ -646,7 +646,7 @@ async def import_session(file: UploadFile) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/{thread_id}")
+@router.get("/{thread_id}", dependencies=[Depends(verify_api_key)])
 async def get_session(thread_id: str) -> dict[str, Any]:
     """Get a session with its messages."""
     return _read_session_or_404(thread_id)
@@ -697,12 +697,11 @@ def _export_to_temp_file(thread_id: str) -> tuple[str, str, str]:
     return path, filename, filename_utf8
 
 
-@router.get("/{thread_id}/export")
+@router.get("/{thread_id}/export", dependencies=[Depends(verify_api_key)])
 async def export_session(thread_id: str) -> Response:
     """Export a chat as a self-contained ZIP bundle (CTR-0015 v4, PRP-0084, PRP-0259).
 
-    Read-only GET following the existing GET-session convention (loopback
-    friendly, not behind the write gate). The bundle carries the session JSON
+    The bundle carries the session JSON
     plus its whole upload directory so images round-trip across instances. It is
     built in a worker thread into a temp file (UDR-0240 D1/D3), so the event loop
     keeps serving and the response carries Content-Length for progress.

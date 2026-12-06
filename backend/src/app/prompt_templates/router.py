@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/templates", tags=["Templates"])
 _storage = TemplateStorage(Path(settings.templates_dir))
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(verify_api_key)])
 async def list_templates() -> list[TemplateResponse]:
     """List all templates sorted by updated_at descending."""
     return [TemplateResponse(**t) for t in _storage.list_all()]
@@ -32,7 +32,7 @@ async def create_template(body: TemplateCreate) -> TemplateResponse:
     return TemplateResponse(**result)
 
 
-@router.get("/{template_id}")
+@router.get("/{template_id}", dependencies=[Depends(verify_api_key)])
 async def get_template(template_id: str) -> TemplateResponse:
     """Get a single template by ID."""
     result = _storage.get(template_id)
