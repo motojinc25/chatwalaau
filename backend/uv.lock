@@ -608,7 +608,7 @@ wheels = [
 
 [[package]]
 name = "chatwalaau"
-version = "0.232.2"
+version = "0.233.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-framework-ag-ui" },
@@ -630,6 +630,7 @@ dependencies = [
     { name = "httpx-sse" },
     { name = "mcp" },
     { name = "microsoft-teams-apps" },
+    { name = "msal" },
     { name = "openai" },
     { name = "owlrl", extra = ["oxigraph"] },
     { name = "pydantic-monty" },
@@ -638,6 +639,7 @@ dependencies = [
     { name = "pyoxigraph" },
     { name = "pyshacl" },
     { name = "python-dotenv" },
+    { name = "requests" },
     { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
@@ -678,6 +680,7 @@ requires-dist = [
     { name = "httpx-sse", specifier = ">=0.4.0" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "microsoft-teams-apps", specifier = ">=2.0.13" },
+    { name = "msal", specifier = ">=1.35.0,<2" },
     { name = "openai", specifier = ">=2.54,<3" },
     { name = "owlrl", extras = ["oxigraph"], specifier = "==7.6.2" },
     { name = "pip-system-certs", marker = "extra == 'corp'", specifier = ">=4.0" },
@@ -687,6 +690,7 @@ requires-dist = [
     { name = "pyoxigraph", specifier = ">=0.5.11,<0.6" },
     { name = "pyshacl", specifier = "==0.40.1" },
     { name = "python-dotenv", specifier = ">=1.1.0" },
+    { name = "requests", specifier = ">=2.32.0" },
     { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
     { name = "websockets", specifier = ">=13.0" },

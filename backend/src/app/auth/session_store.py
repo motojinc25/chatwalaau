@@ -20,8 +20,12 @@ Durability rules (UDR-0089):
   raising. Every flush writes a temp file in the same directory, fsyncs,
   and ``os.replace``s it into position.
 - D5 credential fingerprint: a change to ``AUTH_USERNAME`` /
-  ``AUTH_PASSWORD_HASH`` discards every persisted record, so rotating
-  the password signs all sessions out.
+  ``AUTH_PASSWORD_HASH`` discards every persisted ID/password record, so
+  rotating the password signs those sessions out. Entra sessions carry
+  their own fingerprint (tenant + client id, UDR-0256 D4), so each method
+  signs out only its own sessions.
+- UDR-0256 D3: an Entra session also has an absolute expiry that the
+  sliding TTL never passes.
 - D7 opt-out: ``AUTH_SESSION_PERSIST=false`` restores the pre-PRP-0110
   in-memory-only behavior byte-for-byte.
 - D8 single-process: the file is a restart-survival mechanism, NOT a
@@ -53,7 +57,11 @@ import tempfile
 
 _logger = logging.getLogger(__name__)
 
-_STORE_SCHEMA_VERSION = 1
+_STORE_SCHEMA_VERSION = 2
+
+#: Sign-in methods a session record can carry (UDR-0256 D4).
+PASSWORD = "password"
+ENTRA = "entra"
 
 
 def digest_token(token_value: str) -> str:
@@ -76,6 +84,11 @@ def credential_fingerprint(username: str, password_hash: str) -> str:
     return hashlib.sha256(f"{username}:{password_hash}".encode()).hexdigest()
 
 
+def entra_fingerprint(tenant_id: str, client_id: str) -> str:
+    """Fingerprint of the Entra configuration (UDR-0256 D4): another tenant or app signs its sessions out."""
+    return hashlib.sha256(f"entra:{tenant_id.strip().lower()}:{client_id.strip().lower()}".encode()).hexdigest()
+
+
 @dataclass
 class SessionToken:
     """A live session token managed by ``SessionStore``.
@@ -91,6 +104,12 @@ class SessionToken:
     created_at: datetime
     last_used_at: datetime
     expires_at: datetime
+    #: ``password`` or ``entra`` (UDR-0256 D4).
+    method: str = PASSWORD
+    #: ``<tid>:<oid>`` for an Entra session; empty for ID/password.
+    user_id: str = ""
+    #: The sliding expiry never passes this (UDR-0256 D3). None: no upper bound.
+    absolute_expires_at: datetime | None = None
 
     def is_expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) >= self.expires_at
@@ -111,6 +130,7 @@ class SessionStore:
         ttl_seconds: int,
         store_path: str | os.PathLike[str] | None = None,
         fingerprint: str = "",
+        entra_fingerprint: str = "",
     ) -> None:
         if ttl_seconds < 60:
             msg = "ttl_seconds must be >= 60"
@@ -122,6 +142,7 @@ class SessionStore:
         self._lock = asyncio.Lock()
         self._path: Path | None = Path(store_path) if store_path else None
         self._fingerprint = fingerprint
+        self._entra_fingerprint = entra_fingerprint
         self._dirty = False
 
     # ---- Persistence (UDR-0089 D2/D3/D4/D5/D6) ----
@@ -134,6 +155,7 @@ class SessionStore:
         return {
             "version": _STORE_SCHEMA_VERSION,
             "fingerprint": self._fingerprint,
+            "entra_fingerprint": self._entra_fingerprint,
             "tokens": [
                 {
                     "digest": key,
@@ -141,6 +163,9 @@ class SessionStore:
                     "created_at": rec.created_at.isoformat(),
                     "last_used_at": rec.last_used_at.isoformat(),
                     "expires_at": rec.expires_at.isoformat(),
+                    "method": rec.method,
+                    "user_id": rec.user_id,
+                    "absolute_expires_at": rec.absolute_expires_at.isoformat() if rec.absolute_expires_at else None,
                 }
                 for key, rec in self._store.items()
             ],
@@ -161,9 +186,9 @@ class SessionStore:
     def load(self) -> None:
         """Rehydrate from disk. Tolerant: never raises (UDR-0089 D4).
 
-        Drops already-expired records, and discards EVERY record when the
-        credential fingerprint does not match the running configuration
-        (UDR-0089 D5).
+        Drops already-expired records, and discards the records of a method whose
+        fingerprint does not match the running configuration (UDR-0089 D5,
+        UDR-0256 D4). A version 1 file holds ID/password records only.
         """
         if self._path is None or not self._path.exists():
             return
@@ -175,11 +200,14 @@ class SessionStore:
         if not isinstance(raw, dict) or not isinstance(raw.get("tokens"), list):
             self._quarantine("unexpected shape")
             return
-        if raw.get("fingerprint") != self._fingerprint:
-            _logger.info("session token store discarded: credential fingerprint changed (UDR-0089 D5)")
-            self._store.clear()
-            self._dirty = True
-            return
+        current = {
+            PASSWORD: raw.get("fingerprint") == self._fingerprint,
+            ENTRA: raw.get("entra_fingerprint", "") == self._entra_fingerprint,
+        }
+        for method, same in current.items():
+            if not same:
+                _logger.info("session token store: %s sessions discarded, fingerprint changed (UDR-0089 D5)", method)
+                self._dirty = True
 
         now = datetime.now(UTC)
         loaded = 0
@@ -193,9 +221,18 @@ class SessionStore:
                     created_at=datetime.fromisoformat(str(entry["created_at"])),
                     last_used_at=datetime.fromisoformat(str(entry["last_used_at"])),
                     expires_at=datetime.fromisoformat(str(entry["expires_at"])),
+                    method=str(entry.get("method") or PASSWORD),
+                    user_id=str(entry.get("user_id") or ""),
+                    absolute_expires_at=(
+                        datetime.fromisoformat(str(entry["absolute_expires_at"]))
+                        if entry.get("absolute_expires_at")
+                        else None
+                    ),
                 )
                 key = str(entry["digest"])
             except (KeyError, TypeError, ValueError):
+                continue
+            if not current.get(record.method, False):
                 continue
             if not key or record.is_expired(now):
                 continue
@@ -246,18 +283,33 @@ class SessionStore:
         # cookie value with no further escaping.
         return secrets.token_urlsafe(32)
 
-    async def create(self, username: str) -> SessionToken:
-        """Issue a new session token for ``username``."""
+    async def create(
+        self,
+        username: str,
+        *,
+        method: str = PASSWORD,
+        user_id: str = "",
+        max_age_seconds: int | None = None,
+    ) -> SessionToken:
+        """Issue a new session token for ``username``.
+
+        ``max_age_seconds`` sets the absolute expiry (UDR-0256 D3); the sliding TTL never passes it.
+        """
         if not username:
             msg = "username must be non-empty"
             raise ValueError(msg)
         now = datetime.now(UTC)
+        absolute = now + timedelta(seconds=max_age_seconds) if max_age_seconds else None
+        expires = now + timedelta(seconds=self._ttl_seconds)
         token = SessionToken(
             token=self._make_token_value(),
             username=username,
             created_at=now,
             last_used_at=now,
-            expires_at=now + timedelta(seconds=self._ttl_seconds),
+            expires_at=min(expires, absolute) if absolute else expires,
+            method=method,
+            user_id=user_id,
+            absolute_expires_at=absolute,
         )
         async with self._lock:
             # Token collision probability with 256-bit random is
@@ -290,7 +342,9 @@ class SessionStore:
                 self._dirty = True
                 return None
             record.last_used_at = now
-            record.expires_at = now + timedelta(seconds=self._ttl_seconds)
+            slide = now + timedelta(seconds=self._ttl_seconds)
+            absolute = record.absolute_expires_at
+            record.expires_at = min(slide, absolute) if absolute else slide
             self._dirty = True
             return record
 
@@ -303,6 +357,17 @@ class SessionStore:
             if removed is not None:
                 self._dirty = True
                 self._flush_locked()  # security-relevant transition (UDR-0089 D3)
+
+    async def revoke_all(self, method: str | None = None) -> int:
+        """Delete every session, or every session of ``method`` (UDR-0256 D3). Returns the count."""
+        async with self._lock:
+            keys = [key for key, rec in self._store.items() if method is None or rec.method == method]
+            for key in keys:
+                self._store.pop(key, None)
+            if keys:
+                self._dirty = True
+                self._flush_locked()
+            return len(keys)
 
     async def purge_expired(self) -> int:
         """Remove all expired tokens."""
@@ -347,6 +412,11 @@ def get_session_store() -> SessionStore:
             fingerprint=(
                 credential_fingerprint(settings.auth_username, settings.auth_password_hash) if persist else ""
             ),
+            entra_fingerprint=(
+                entra_fingerprint(settings.entra_tenant_id, settings.entra_client_id)
+                if persist and getattr(settings, "entra_enabled", False)
+                else ""
+            ),
         )
         if persist:
             _INSTANCE.load()
@@ -364,6 +434,7 @@ __all__ = [
     "SessionToken",
     "credential_fingerprint",
     "digest_token",
+    "entra_fingerprint",
     "get_session_store",
     "reset_session_store_for_tests",
 ]

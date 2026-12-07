@@ -1,6 +1,6 @@
 [project]
 name = "chatwalaau"
-version = "0.232.2"
+version = "0.233.0"
 description = "ChatWalaʻau -- The localhost AI Agent. Named in Hawaiian, built in Hawaiʻi."
 readme = "README.md"
 license = "Apache-2.0"
@@ -272,6 +272,10 @@ dependencies = [
     # unattributable to either move.
     "openai>=2.54,<3",
     "azure-identity>=1.23.0",
+    # Microsoft Entra ID sign-in (PRP-0276, UDR-0256 D9): used directly for the authorization code flow and
+    # the managed identity federated credential. Already installed by azure-identity; declared because we call it.
+    "msal>=1.35.0,<2",
+    "requests>=2.32.0",
     "httpx>=0.28.0",
     "elevenlabs>=2.39.0",
     "chromadb>=1.0.0",

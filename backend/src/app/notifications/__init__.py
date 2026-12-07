@@ -20,6 +20,9 @@ WebSocket API cannot set an Authorization header). The gate is never relaxed.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from datetime import UTC, datetime
 import logging
 from typing import Any
 
@@ -69,6 +72,26 @@ class NotificationHub:
 hub = NotificationHub()
 
 
+#: Close code sent when the session behind a socket reaches its absolute expiry (UDR-0256 D3).
+SESSION_ENDED_CODE = 4401
+
+
+async def _close_at_session_end(websocket: WebSocket) -> asyncio.Task[None] | None:
+    """Schedule the close of ``websocket`` at its session's absolute expiry; None when it has none."""
+    from app.auth import websocket_session_deadline
+
+    deadline = await websocket_session_deadline(websocket)
+    if deadline is None:
+        return None
+
+    async def _close() -> None:
+        await asyncio.sleep(max(0.0, (deadline - datetime.now(UTC)).total_seconds()))
+        with contextlib.suppress(Exception):
+            await websocket.close(code=SESSION_ENDED_CODE)
+
+    return asyncio.create_task(_close())
+
+
 def register_notifications_endpoint(app: FastAPI) -> None:
     """Register the WebSocket notification endpoint at /ws/notifications (CTR-0110)."""
 
@@ -81,6 +104,7 @@ def register_notifications_endpoint(app: FastAPI) -> None:
             await websocket.close(code=1008)
             return
         await hub.connect(websocket)
+        closer = await _close_at_session_end(websocket)
         try:
             # The server only pushes; we read to detect client disconnects and
             # ignore any inbound payloads.
@@ -91,9 +115,11 @@ def register_notifications_endpoint(app: FastAPI) -> None:
         except Exception:
             logger.debug("notification socket closed unexpectedly", exc_info=True)
         finally:
+            if closer is not None:
+                closer.cancel()
             hub.disconnect(websocket)
 
     logger.info("Notification WebSocket registered at /ws/notifications (CTR-0110)")
 
 
-__all__ = ["NotificationHub", "hub", "register_notifications_endpoint"]
+__all__ = ["SESSION_ENDED_CODE", "NotificationHub", "hub", "register_notifications_endpoint"]

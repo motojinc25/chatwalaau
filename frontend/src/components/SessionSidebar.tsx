@@ -1077,8 +1077,8 @@ export function SessionSidebar({
   const [signingOut, setSigningOut] = useState(false)
   const handleLogout = useCallback(async () => {
     setSigningOut(true)
-    await auth.logout()
-    window.location.assign('/login')
+    // PRP-0276: '/login', or Entra's sign-out when ENTRA_SIGN_OUT is on.
+    window.location.assign(await auth.logout())
   }, [auth])
 
   const folderMap = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders])

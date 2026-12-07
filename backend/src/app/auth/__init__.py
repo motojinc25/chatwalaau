@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import ipaddress
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 # NOTE: ``Request`` is kept as a runtime import (not under TYPE_CHECKING)
 # because FastAPI's dependency-injection machinery resolves the annotation
@@ -43,6 +43,9 @@ from fastapi import HTTPException, Request
 
 from app.api_keys import store as key_store
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 # ---- Detail strings (kept stable for caller-visible 503 / 401 / 403 payloads) ----
 
@@ -87,6 +90,10 @@ class Identity:
     source: Literal["loopback", "api-key", "session"] = "loopback"
     scope: str = "admin"
     key_id: str | None = None
+    #: Sign-in method of a session identity: ``password`` or ``entra`` (UDR-0256 D4).
+    method: str = ""
+    #: ``<tid>:<oid>`` for an Entra session.
+    user_id: str = ""
 
 
 _LOCAL = Identity(subject="local", source="loopback")
@@ -129,6 +136,17 @@ def is_local_request(request: Request) -> bool:
     if not is_client_loopback(client_host):
         return False
     return not any(name in request.headers for name in _FORWARDING_HEADERS)
+
+
+def loopback_bypass_allowed() -> bool:
+    """Whether a credential-less loopback peer still passes (UDR-0256 D6).
+
+    While Entra ID sign-in is on, a reverse proxy on the same machine that adds no forwarding header would
+    make every remote person look local, so the bypass is off unless ``AUTH_ALLOW_LOOPBACK=true``.
+    """
+    if not getattr(settings, "entra_enabled", False):
+        return True
+    return bool(getattr(settings, "auth_allow_loopback", False))
 
 
 # Backward-compat alias for the previous private name (the existing
@@ -174,7 +192,12 @@ async def _try_session_lane(request: Request) -> Identity | None:
     record = await store.lookup(token_value)
     if record is None:
         return None
-    return Identity(subject=record.username, source="session")
+    return Identity(
+        subject=record.username,
+        source="session",
+        method=getattr(record, "method", ""),
+        user_id=getattr(record, "user_id", ""),
+    )
 
 
 def _store() -> key_store.KeyStore:
@@ -225,7 +248,7 @@ async def verify_api_key(request: Request) -> Identity:
             return identity
 
     client_host = request.client.host if request.client else None
-    if is_client_loopback(client_host):
+    if is_client_loopback(client_host) and loopback_bypass_allowed():
         return _LOCAL
 
     if not settings.app_require_auth_on_lan:
@@ -299,9 +322,26 @@ async def authorize_websocket(websocket: Any) -> bool:
         if identity is not None:
             return True
     client_host = websocket.client.host if websocket.client else None
-    if is_client_loopback(client_host):
+    if is_client_loopback(client_host) and loopback_bypass_allowed():
         return True
     return not settings.app_require_auth_on_lan
+
+
+async def websocket_session_deadline(websocket: Any) -> datetime | None:
+    """The absolute expiry of the session a WebSocket was opened with, if any (UDR-0256 D3).
+
+    The notification channel closes the socket at that moment, since a socket is checked only at the handshake.
+    """
+    name = getattr(settings, "auth_cookie_name", "")
+    if not (getattr(settings, "web_auth_enabled", False) and name):
+        return None
+    token_value = websocket.cookies.get(name)
+    if not token_value:
+        return None
+    from app.auth.session_store import get_session_store
+
+    record = await get_session_store().lookup(token_value)
+    return getattr(record, "absolute_expires_at", None) if record is not None else None
 
 
 async def verify_api_key_strict(request: Request) -> Identity:
@@ -342,7 +382,7 @@ async def verify_key_admin(request: Request) -> Identity:
             return identity
 
     client_host = request.client.host if request.client else None
-    if is_client_loopback(client_host):
+    if is_client_loopback(client_host) and loopback_bypass_allowed():
         return _LOCAL
 
     if failure is not None:
@@ -355,7 +395,9 @@ __all__ = [
     "authorize_websocket",
     "is_client_loopback",
     "is_local_request",
+    "loopback_bypass_allowed",
     "verify_api_key",
     "verify_api_key_strict",
     "verify_key_admin",
+    "websocket_session_deadline",
 ]

@@ -96,6 +96,7 @@ from app.agui.agent_factory import create_agent_registry
 from app.agui.endpoint import register_agui_endpoints
 from app.api_keys.router import router as api_keys_router
 from app.auth import verify_api_key
+from app.auth.entra import router as entra_router
 from app.auth.web_auth import router as web_auth_router
 from app.core.config import settings
 from app.core.version import get_app_version
@@ -605,6 +606,8 @@ app.add_middleware(
 # Web SPA Authentication API (CTR-0094, PRP-0057) -- mounted before session
 # routes so /api/auth/* takes priority over the catch-all SPA fallback.
 app.include_router(web_auth_router)
+# Microsoft Entra ID sign-in (CTR-0297, PRP-0276): 404 unless ENTRA_TENANT_ID and ENTRA_CLIENT_ID are set.
+app.include_router(entra_router)
 # API Key Management (CTR-0283, PRP-0253): verify_key_admin on every route.
 app.include_router(api_keys_router)
 

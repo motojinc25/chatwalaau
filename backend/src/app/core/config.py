@@ -880,6 +880,26 @@ class Settings(BaseSettings):
     auth_session_persist: bool = True
     auth_session_store_path: str = ".auth/session_tokens.json"
 
+    # Microsoft Entra ID sign-in (CTR-0093 v2, PRP-0276, UDR-0256). On when both the
+    # tenant and the client id are set. The server runs the authorization code flow
+    # (PKCE) and issues the same session cookie as ID/password; no Entra token is kept.
+    entra_tenant_id: str = ""
+    entra_client_id: str = ""
+    # The exact callback URL registered for the app; never derived from the request.
+    entra_redirect_uri: str = ""
+    # Client secret; empty selects the managed identity federated credential.
+    entra_client_secret: str = ""
+    # User-assigned managed identity client id for the federated credential, or "system".
+    entra_managed_identity_client_id: str = ""
+    # Absolute session lifetime for Entra sessions (they still slide below it).
+    entra_session_max_seconds: int = 28800
+    # Also sign out of Entra when signing out of ChatWalaau (shared PCs).
+    entra_sign_out: bool = False
+    # Keep the credential-less loopback bypass while Entra is on (UDR-0256 D6).
+    auth_allow_loopback: bool = False
+    # Audit log of sign-in, refusal, sign-out and revocation (UDR-0256 D8). Empty disables it.
+    auth_audit_file: str = ".auth/audit.jsonl"
+
     # ---- Conversation Compaction (CTR-0006 v24, PRP-0163, UDR-0141) ----
     # Resolved by app.agent.compaction.resolve_compaction_strategy() on every
     # AgentRegistry build -- construction AND rebuild (UDR-0140 D2) -- and
@@ -1027,9 +1047,19 @@ class Settings(BaseSettings):
     # ---- Web SPA Authentication helpers (CTR-0093, PRP-0057) ----
 
     @property
-    def web_auth_enabled(self) -> bool:
-        """True when AUTH_USERNAME is non-empty (web ID/PW lane active)."""
+    def password_auth_enabled(self) -> bool:
+        """True when AUTH_USERNAME is non-empty (the ID/password lane is active)."""
         return bool(self.auth_username.strip())
+
+    @property
+    def entra_enabled(self) -> bool:
+        """True when Entra ID sign-in is configured (PRP-0276)."""
+        return bool(self.entra_tenant_id.strip() and self.entra_client_id.strip())
+
+    @property
+    def web_auth_enabled(self) -> bool:
+        """True when any browser sign-in exists: ID/password or Entra ID (UDR-0256 D1)."""
+        return self.password_auth_enabled or self.entra_enabled
 
     @model_validator(mode="after")
     def _validate_web_auth(self) -> "Settings":
@@ -1053,7 +1083,22 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         self.auth_cookie_samesite = cookie_samesite
 
-        if self.web_auth_enabled:
+        if self.entra_enabled:
+            redirect = self.entra_redirect_uri.strip()
+            local = redirect.startswith(("http://localhost", "http://127.0.0.1"))
+            if not (redirect.startswith("https://") or local) or not redirect.endswith("/api/auth/entra/callback"):
+                msg = (
+                    "ENTRA_REDIRECT_URI must be the https URL of /api/auth/entra/callback "
+                    "(http only for localhost). Got: " + repr(self.entra_redirect_uri)
+                )
+                raise ValueError(msg)
+            if self.entra_session_max_seconds < 300:
+                msg = "ENTRA_SESSION_MAX_SECONDS must be >= 300."
+                raise ValueError(msg)
+        if self.web_auth_enabled and self.auth_session_ttl_seconds < 60:
+            msg = "AUTH_SESSION_TTL_SECONDS must be >= 60."
+            raise ValueError(msg)
+        if self.password_auth_enabled:
             if self.auth_session_ttl_seconds < 60:
                 msg = "AUTH_SESSION_TTL_SECONDS must be >= 60."
                 raise ValueError(msg)

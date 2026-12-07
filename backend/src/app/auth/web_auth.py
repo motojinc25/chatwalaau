@@ -18,18 +18,19 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app.auth import Identity, is_client_loopback, verify_api_key
+from app.auth import Identity, audit, is_client_loopback, verify_api_key, verify_key_admin
 from app.auth.password import (
     ParsedPasswordHash,
     parse_password_hash,
     verify_password,
 )
-from app.auth.session_store import get_session_store
+from app.auth.session_store import PASSWORD, get_session_store
 from app.core.config import settings
 from app.core.version import get_app_version
 
@@ -156,15 +157,73 @@ def _clear_session_cookie(response: Response, request: Request) -> None:
 # ---- Request / response models ----
 
 
+# ---- Password throttle while Entra is on (UDR-0256 D7) ----
+
+
+class _Throttle:
+    """Growing wait after failed ID/password sign-ins, per client and in total.
+
+    The first ``free`` failures cost nothing; after that each failure doubles the wait, up to 60 seconds.
+    """
+
+    MAX_WAIT = 60.0
+
+    def __init__(self, free: int) -> None:
+        self._free = free
+        self._failures: dict[str, tuple[int, float]] = {}
+
+    def wait(self, key: str, now: float) -> float:
+        _count, until = self._failures.get(key, (0, 0.0))
+        return max(0.0, until - now)
+
+    def fail(self, key: str, now: float) -> None:
+        count = self._failures.get(key, (0, 0.0))[0] + 1
+        over = count - self._free
+        until = now + min(self.MAX_WAIT, 2.0 ** (over - 1)) if over > 0 else 0.0
+        if len(self._failures) > 10_000:
+            self._failures.clear()
+        self._failures[key] = (count, until)
+
+    def succeed(self, key: str) -> None:
+        self._failures.pop(key, None)
+
+
+_PER_CLIENT = _Throttle(free=3)
+_IN_TOTAL = _Throttle(free=20)
+_TOTAL = "*"
+
+
+def _reset_throttle_for_tests() -> None:
+    _PER_CLIENT._failures.clear()
+    _IN_TOTAL._failures.clear()
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=256)
     password: str = Field(..., min_length=1, max_length=4096)
+
+
+class SignInMethods(BaseModel):
+    """Which browser sign-in methods this server offers (CTR-0094 v8)."""
+
+    password: bool = False
+    entra: bool = False
 
 
 class StatusResponse(BaseModel):
     mode: Literal["open", "api-key-only", "login-required"]
     authenticated: bool
     username: str | None = None
+    # CTR-0094 v8 (PRP-0276): the offered sign-in methods, the method of the current session, the Entra person
+    # (``<tid>:<oid>``, so the SPA can tell that someone else signed in) and whether sign-out also leaves Entra.
+    methods: SignInMethods = SignInMethods()
+    method: str | None = None
+    user_id: str | None = None
+    entra_sign_out: bool = False
     # PRP-0068 / CTR-0094 v5 / UDR-0044 D1: running app version (equals
     # backend/pyproject.toml [project].version). Always serialised; v4
     # clients that ignore the field see no behaviour change. The SPA
@@ -180,6 +239,7 @@ class MeResponse(BaseModel):
     authenticated: Literal[True]
     username: str
     source: Literal["loopback", "api-key", "session"]
+    method: str | None = None
 
 
 # ---- Endpoints ----
@@ -190,9 +250,10 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Res
     """Exchange ID/PW for an HttpOnly session cookie.
 
     503 when ``AUTH_USERNAME`` is unset. 401 on bad credentials
-    (constant-time, no user enumeration).
+    (constant-time, no user enumeration). While Entra is on, failures make the next attempt wait (429 with
+    Retry-After, UDR-0256 D7).
     """
-    if not settings.web_auth_enabled:
+    if not settings.password_auth_enabled:
         raise HTTPException(
             status_code=503,
             detail="Login is not configured. Set AUTH_USERNAME and AUTH_PASSWORD_HASH in .env.",
@@ -210,16 +271,36 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Res
             "Regenerate the hash using assets/docs/guides/web-auth.md.",
         )
 
+    throttled = bool(getattr(settings, "entra_enabled", False))
+    client = _client(request)
+    now = time.monotonic()
+    if throttled:
+        wait = max(_PER_CLIENT.wait(client, now), _IN_TOTAL.wait(_TOTAL, now))
+        if wait > 0:
+            audit.record("password_throttled", method=PASSWORD, client=client)
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed sign-ins. Wait and try again.",
+                headers={"Retry-After": str(int(wait) + 1)},
+            )
+
     # Always run scrypt verification, even when the username is wrong,
     # so wall-clock response time does not leak which side failed.
     username_match = body.username == settings.auth_username
     password_match = verify_password(body.password, parsed)
 
     if not (username_match and password_match):
+        if throttled:
+            _PER_CLIENT.fail(client, now)
+            _IN_TOTAL.fail(_TOTAL, now)
+        audit.record("sign_in_refused", method=PASSWORD, client=client, reason="invalid_credentials")
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
+    _PER_CLIENT.succeed(client)
+    _IN_TOTAL.succeed(_TOTAL)
     store = get_session_store()
-    session = await store.create(settings.auth_username)
+    session = await store.create(settings.auth_username, method=PASSWORD)
+    audit.record("sign_in", method=PASSWORD, client=client, username=settings.auth_username)
     _set_session_cookie(response, session.token, request)
     response.status_code = 204
     return response
@@ -235,7 +316,16 @@ async def logout(request: Request, response: Response) -> Response:
     token_value = request.cookies.get(settings.auth_cookie_name, "")
     if token_value:
         store = get_session_store()
+        record = await store.lookup(token_value)
         await store.revoke(token_value)
+        if record is not None:
+            audit.record(
+                "sign_out",
+                method=record.method,
+                client=_client(request),
+                username=record.username,
+                user_id=record.user_id,
+            )
     _clear_session_cookie(response, request)
     response.status_code = 204
     return response
@@ -248,7 +338,29 @@ async def me(identity: Identity = Depends(verify_api_key)) -> MeResponse:
         authenticated=True,
         username=identity.subject,
         source=identity.source,
+        method=identity.method or None,
     )
+
+
+class RevokeAllResponse(BaseModel):
+    revoked: int
+
+
+@router.post("/sessions/revoke-all")
+async def revoke_all_sessions(request: Request, identity: Identity = Depends(verify_key_admin)) -> RevokeAllResponse:
+    """Sign every browser out, the caller included (CTR-0094 v8, UDR-0256 D3).
+
+    Removing a person in Entra takes effect at their next sign-in; this ends the sessions that are open now.
+    """
+    revoked = await get_session_store().revoke_all()
+    audit.record(
+        "revoke_all",
+        method=identity.method or identity.source,
+        client=_client(request),
+        by=identity.subject,
+        count=revoked,
+    )
+    return RevokeAllResponse(revoked=revoked)
 
 
 @router.get("/status")
@@ -270,6 +382,10 @@ async def status(request: Request) -> StatusResponse:
     # PRP-0077 / CTR-0094 v6: normalize the title mode to a known value.
     title_mode = "llm" if settings.session_title_mode == "llm" else "truncate"
     if settings.web_auth_enabled:
+        methods = SignInMethods(
+            password=settings.password_auth_enabled, entra=bool(getattr(settings, "entra_enabled", False))
+        )
+        sign_out = methods.entra and bool(getattr(settings, "entra_sign_out", False))
         token_value = request.cookies.get(settings.auth_cookie_name, "")
         if token_value:
             store = get_session_store()
@@ -280,10 +396,16 @@ async def status(request: Request) -> StatusResponse:
                     authenticated=True,
                     username=record.username,
                     session_title_mode=title_mode,
+                    methods=methods,
+                    method=record.method,
+                    user_id=record.user_id or None,
+                    entra_sign_out=sign_out,
                 )
         return StatusResponse(
             mode="login-required",
             authenticated=False,
+            methods=methods,
+            entra_sign_out=sign_out,
         )
 
     client_host = request.client.host if request.client else None

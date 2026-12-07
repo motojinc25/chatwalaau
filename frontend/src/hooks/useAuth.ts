@@ -15,12 +15,33 @@
  * trying to keep. `hasEverAuthenticated` latches the boot-vs-mid-session
  * distinction for AuthGuard; an explicit logout resets it so the guard resumes
  * its normal redirect.
+ *
+ * PRP-0276 / CTR-0096 v5: Microsoft Entra ID. `signInWithMicrosoft` leaves the page for Microsoft (login page);
+ * `reauthWithMicrosoft` opens a popup and waits for it over a BroadcastChannel, confirmed by polling
+ * /api/auth/status, because Microsoft's COOP can cut `window.opener` and `closed`. When somebody else signs in,
+ * the page reloads so one person's draft never goes to another (UDR-0256 D11).
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { subscribeAuthRequired } from '@/lib/auth-fetch'
 
 export type AuthMode = 'open' | 'api-key-only' | 'login-required'
+
+/** Browser sign-in methods the server offers (CTR-0094 v8). */
+export interface SignInMethods {
+  password: boolean
+  entra: boolean
+}
+
+/** Outcome of a Microsoft sign-in in a popup. */
+export type MicrosoftResult = { ok: true } | { ok: false; reason: 'blocked' | 'timeout' | string }
+
+/** BroadcastChannel the popup posts to (backend `app.auth.entra.CHANNEL`). */
+export const AUTH_CHANNEL = 'chatwalaau-auth'
+const ENTRA_LOGIN_URL = '/api/auth/entra/login'
+const ENTRA_LOGOUT_URL = '/api/auth/entra/logout'
+const POPUP_POLL_MS = 2000
+const POPUP_TIMEOUT_MS = 5 * 60 * 1000
 
 export interface AuthState {
   mode: AuthMode | null
@@ -43,14 +64,25 @@ export interface AuthState {
    * "we could not reach the server" is NOT "the server says you are fine".
    */
   backendUnreachable: boolean
+  /** PRP-0276: the offered sign-in methods (both false before the first status). */
+  methods: SignInMethods
+  /** PRP-0276: `password` or `entra` for the current (or last) session. */
+  method: string | null
+  /** PRP-0276: sign-out also leaves Entra (ENTRA_SIGN_OUT). */
+  entraSignOut: boolean
 }
 
 export type LoginResult = { ok: true } | { ok: false; reason: 'invalid-credentials' | 'disabled' | 'network' }
 
 export interface AuthActions {
   login: (username: string, password: string) => Promise<LoginResult>
-  logout: () => Promise<void>
+  /** Ends the session; resolves to the address to open next (`/login`, or Entra's sign-out). */
+  logout: () => Promise<string>
   refresh: () => Promise<void>
+  /** Leave for Microsoft and come back to `returnTo` (login page). */
+  signInWithMicrosoft: (returnTo: string) => void
+  /** Sign in with Microsoft in a popup, keeping this page (session expired). */
+  reauthWithMicrosoft: () => Promise<MicrosoftResult>
 }
 
 /** The username to prefill in ReauthDialog: the last one we saw authenticated. */
@@ -62,6 +94,17 @@ interface StatusPayload {
   username: string | null
   /** Optional in older backend builds; null when absent (PRP-0068, CTR-0094 v5). */
   version?: string
+  /** CTR-0094 v8 (PRP-0276); absent in older backend builds. */
+  methods?: SignInMethods
+  method?: string | null
+  user_id?: string | null
+  entra_sign_out?: boolean
+}
+
+/** Who a status describes, to notice that somebody else signed in (UDR-0256 D11). */
+function identityOf(payload: StatusPayload): string | null {
+  if (!payload.authenticated) return null
+  return `${payload.method ?? ''}:${payload.user_id ?? payload.username ?? ''}`
 }
 
 const STATUS_URL = '/api/auth/status'
@@ -88,7 +131,14 @@ export function useAuth(): AuthState & AuthActions {
     hasEverAuthenticated: false,
     reauthRequired: false,
     backendUnreachable: false,
+    methods: { password: false, entra: false },
+    method: null,
+    entraSignOut: false,
   })
+  // The last signed-in identity seen by this page, kept across a session loss.
+  const identityRef = useRef<string | null>(null)
+  const stateRef = useRef(state)
+  stateRef.current = state
 
   const refresh = useCallback(async () => {
     const payload = await fetchStatus()
@@ -113,8 +163,13 @@ export function useAuth(): AuthState & AuthActions {
       }))
       return
     }
+    const identity = identityOf(payload)
+    if (identity !== null) identityRef.current = identity
     setState((prev) => ({
       ...prev,
+      methods: payload.methods ?? { password: payload.mode === 'login-required', entra: false },
+      method: payload.authenticated ? (payload.method ?? null) : prev.method,
+      entraSignOut: payload.entra_sign_out === true,
       // The server answered, so whatever we thought before, it is reachable now.
       backendUnreachable: false,
       mode: payload.mode,
@@ -153,13 +208,16 @@ export function useAuth(): AuthState & AuthActions {
     [refresh],
   )
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (): Promise<string> => {
+    const leaveEntra = stateRef.current.entraSignOut && stateRef.current.method === 'entra'
     try {
       await fetch(LOGOUT_URL, { method: 'POST', credentials: 'same-origin' })
     } catch {
       // Best-effort logout; cookie may already be gone.
     }
+    identityRef.current = null
     setState((prev) => ({
+      ...prev,
       mode: 'login-required',
       authenticated: false,
       username: null,
@@ -172,7 +230,53 @@ export function useAuth(): AuthState & AuthActions {
       // A successful logout proves the backend answered.
       backendUnreachable: false,
     }))
+    return leaveEntra ? ENTRA_LOGOUT_URL : '/login'
   }, [])
+
+  const signInWithMicrosoft = useCallback((returnTo: string) => {
+    window.location.assign(`${ENTRA_LOGIN_URL}?return_to=${encodeURIComponent(returnTo)}`)
+  }, [])
+
+  const reauthWithMicrosoft = useCallback((): Promise<MicrosoftResult> => {
+    const previous = identityRef.current
+    const popup = window.open(`${ENTRA_LOGIN_URL}?popup=true`, 'chatwalaau-signin', 'popup,width=520,height=700')
+    if (!popup) return Promise.resolve({ ok: false, reason: 'blocked' })
+    return new Promise((resolve) => {
+      let finished = false
+      let channel: BroadcastChannel | null = null
+      const finish = (result: MicrosoftResult) => {
+        if (finished) return
+        finished = true
+        window.clearInterval(poll)
+        window.clearTimeout(timeout)
+        channel?.close()
+        resolve(result)
+      }
+      const check = async () => {
+        const payload = await fetchStatus()
+        if (finished || !payload?.authenticated) return
+        const identity = identityOf(payload)
+        if (previous !== null && identity !== previous) {
+          // Somebody else signed in: never hand them this page's draft (UDR-0256 D11).
+          window.location.reload()
+          return
+        }
+        await refresh()
+        finish({ ok: true })
+      }
+      try {
+        channel = new BroadcastChannel(AUTH_CHANNEL)
+        channel.onmessage = (event: MessageEvent<{ type?: string; reason?: string }>) => {
+          if (event.data?.type === 'signed-in') void check()
+          else if (event.data?.type === 'sign-in-failed') finish({ ok: false, reason: event.data.reason ?? 'failed' })
+        }
+      } catch {
+        channel = null
+      }
+      const poll = window.setInterval(() => void check(), POPUP_POLL_MS)
+      const timeout = window.setTimeout(() => finish({ ok: false, reason: 'timeout' }), POPUP_TIMEOUT_MS)
+    })
+  }, [refresh])
 
   useEffect(() => {
     void refresh()
@@ -189,5 +293,5 @@ export function useAuth(): AuthState & AuthActions {
     [],
   )
 
-  return { ...state, login, logout, refresh }
+  return { ...state, login, logout, refresh, signInWithMicrosoft, reauthWithMicrosoft }
 }

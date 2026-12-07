@@ -32,7 +32,17 @@ interface AuthGuardProps {
 }
 
 export function AuthGuard({ children }: AuthGuardProps) {
-  const { mode, authenticated, loading, hasEverAuthenticated, reauthRequired, username, login } = useAuth()
+  const {
+    mode,
+    authenticated,
+    loading,
+    hasEverAuthenticated,
+    reauthRequired,
+    username,
+    login,
+    methods,
+    reauthWithMicrosoft,
+  } = useAuth()
   const location = useLocation()
 
   if (loading || mode === null) {
@@ -60,6 +70,8 @@ export function AuthGuard({ children }: AuthGuardProps) {
         open={mode === 'login-required' && hasEverAuthenticated && reauthRequired}
         username={username}
         login={login}
+        methods={methods}
+        reauthWithMicrosoft={reauthWithMicrosoft}
       />
     </McpToolNamesProvider>
   )

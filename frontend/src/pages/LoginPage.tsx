@@ -12,11 +12,16 @@
  * Password-field usability (v0.102.2, CTR-0096 v2): a Show/Hide password
  * toggle temporarily reveals the typed value, and a Caps Lock hint warns when
  * the lock is active so a mistyped password is easier to spot before submit.
+ *
+ * Microsoft Entra ID (PRP-0276, CTR-0096 v5): when the server offers it, Sign in with Microsoft comes first and the
+ * username and password form becomes the emergency way below it. `?entra_error=` names why a Microsoft sign-in
+ * was refused.
  */
 
 import { Eye, EyeOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { entraErrorMessage, MicrosoftSignInButton } from '@/components/MicrosoftSignIn'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/hooks/useAuth'
@@ -79,6 +84,9 @@ export function LoginPage() {
   }, [])
 
   const redirectTarget = searchParams.get('redirect') || DEFAULT_REDIRECT
+  const entraError = searchParams.get('entra_error')
+  const entra = auth.methods.entra
+  const passwordOffered = auth.methods.password || !entra
 
   // Navigation rules:
   // - open mode (loopback / auth disabled): no login needed -> go to the app.
@@ -134,10 +142,13 @@ export function LoginPage() {
             clients can send. Web browsers cannot present it.
           </p>
           <p className="text-sm text-muted-foreground">
-            To use ChatWalaʻau in the browser from here, the operator must enable the web sign-in lane by setting{' '}
+            To use ChatWalaʻau in the browser from here, the operator must enable web sign-in in the backend{' '}
+            <code className="rounded bg-muted px-1">.env</code>: Microsoft Entra ID (
+            <code className="rounded bg-muted px-1">ENTRA_TENANT_ID</code> and{' '}
+            <code className="rounded bg-muted px-1">ENTRA_CLIENT_ID</code>) or a username and password (
             <code className="rounded bg-muted px-1">AUTH_USERNAME</code> and{' '}
-            <code className="rounded bg-muted px-1">AUTH_PASSWORD_HASH</code> in the backend{' '}
-            <code className="rounded bg-muted px-1">.env</code>, then restart. See the Web Authentication guide.
+            <code className="rounded bg-muted px-1">AUTH_PASSWORD_HASH</code>), then restart. See the Web Authentication
+            guide.
           </p>
         </div>
       </div>
@@ -148,68 +159,85 @@ export function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-6 shadow-xs">
         <h1 className="mb-1 text-xl font-semibold">Sign in to ChatWalaʻau</h1>
-        <p className="mb-6 text-sm text-muted-foreground">Enter the username and password.</p>
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1">
-            <label htmlFor="login-username" className="text-sm font-medium">
-              Username
-            </label>
-            <Input
-              id="login-username"
-              type="text"
-              autoComplete="username"
-              autoFocus
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              disabled={submitting}
-              required
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="login-password" className="text-sm font-medium">
-              Password
-            </label>
-            <div className="relative">
-              <Input
-                id="login-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                className="pr-10"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={submitting}
-                aria-describedby={capsLockOn ? 'login-capslock' : undefined}
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                disabled={submitting}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-pressed={showPassword}
-                title={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-            {capsLockOn && (
-              <p
-                id="login-capslock"
-                className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500"
-                role="alert">
-                Caps Lock is on.
+        <p className="mb-6 text-sm text-muted-foreground">
+          {entra ? 'Sign in with your work account.' : 'Enter the username and password.'}
+        </p>
+        {entra && (
+          <div className="space-y-3">
+            <MicrosoftSignInButton onClick={() => auth.signInWithMicrosoft(redirectTarget)} />
+            {entraError && (
+              <p className="text-sm text-destructive" role="alert">
+                {entraErrorMessage(entraError)}
               </p>
             )}
           </div>
-          {errorMessage !== null && (
-            <p className="text-sm text-destructive" role="alert">
-              {errorMessage}
-            </p>
-          )}
-          <Button type="submit" className="w-full" disabled={submitting}>
-            {submitting ? 'Signing in...' : 'Sign in'}
-          </Button>
-        </form>
+        )}
+        {entra && passwordOffered && (
+          <p className="my-5 text-center text-xs text-muted-foreground">Or use the emergency username and password</p>
+        )}
+        {passwordOffered && (
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1">
+              <label htmlFor="login-username" className="text-sm font-medium">
+                Username
+              </label>
+              <Input
+                id="login-username"
+                type="text"
+                autoComplete="username"
+                autoFocus={!entra}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                disabled={submitting}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="login-password" className="text-sm font-medium">
+                Password
+              </label>
+              <div className="relative">
+                <Input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  className="pr-10"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={submitting}
+                  aria-describedby={capsLockOn ? 'login-capslock' : undefined}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  disabled={submitting}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {capsLockOn && (
+                <p
+                  id="login-capslock"
+                  className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-500"
+                  role="alert">
+                  Caps Lock is on.
+                </p>
+              )}
+            </div>
+            {errorMessage !== null && (
+              <p className="text-sm text-destructive" role="alert">
+                {errorMessage}
+              </p>
+            )}
+            <Button type="submit" className="w-full" disabled={submitting}>
+              {submitting ? 'Signing in...' : 'Sign in'}
+            </Button>
+          </form>
+        )}
       </div>
     </div>
   )
