@@ -114,6 +114,7 @@ import { type RevealTarget, useRevealActiveChat } from '@/hooks/useRevealActiveC
 import { formatSessionDateTime } from '@/lib/datetime'
 import { FOLDER_COLOR_CLASSES, folderColorClasses } from '@/lib/folderColors'
 import { type EntryId, isEntryVisible, useChatSurfaceTier } from '@/lib/narrowSurface'
+import { entryAllowedForRole } from '@/lib/roleEntries'
 import { cn } from '@/lib/utils'
 import {
   DEFAULT_FOLDER_COLOR,
@@ -361,6 +362,8 @@ interface SessionRowProps {
   onRequestDelete: (session: SessionSummary) => void
   onDragStart: (threadId: string) => void
   onDragEnd: () => void
+  /** PRP-0277 (UDR-0257 D4): Archive and Delete are offered only when the server would allow them. */
+  canRemove: boolean
 }
 
 /** The one address of a stored session (CTR-0003, UDR-0124 D2). */
@@ -387,6 +390,7 @@ const SessionRow = memo(function SessionRow({
   onRequestDelete,
   onDragStart,
   onDragEnd,
+  canRemove,
 }: SessionRowProps) {
   const isRenaming = rename !== undefined
   const availableFolders = folders.filter((folder) => folder.id !== session.folder_id)
@@ -651,22 +655,26 @@ const SessionRow = memo(function SessionRow({
                 Remove from folder
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => onArchive(session.thread_id)}>
-              <Archive className="mr-2 h-3.5 w-3.5" />
-              Archive
-            </DropdownMenuItem>
+            {canRemove && (
+              <DropdownMenuItem onClick={() => onArchive(session.thread_id)}>
+                <Archive className="mr-2 h-3.5 w-3.5" />
+                Archive
+              </DropdownMenuItem>
+            )}
             {/* Session Export (PRP-0084, CTR-0016 v4): download this chat as
                 a self-contained ZIP bundle (session JSON + its uploads). */}
             <DropdownMenuItem disabled={exportBusy} onClick={() => onExport(session.thread_id)}>
               <Download className="mr-2 h-3.5 w-3.5" />
               Export
             </DropdownMenuItem>
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onClick={() => onRequestDelete(session)}>
-              <Trash2 className="mr-2 h-3.5 w-3.5" />
-              Delete
-            </DropdownMenuItem>
+            {canRemove && (
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
+                onClick={() => onRequestDelete(session)}>
+                <Trash2 className="mr-2 h-3.5 w-3.5" />
+                Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -1061,7 +1069,10 @@ export function SessionSidebar({
   // Chat surface tier (PRP-0171, UDR-0153). A narrow viewport gets no folder drag
   // (it fights vertical scrolling) and none of the wide-only footer launchers.
   const surface = useChatSurfaceTier()
-  const show = (id: EntryId) => isEntryVisible(surface, id)
+  // PRP-0277 (UDR-0257 D6): a User does not see the administration entries; the server refuses them anyway.
+  const auth = useAuth()
+  const isUserRole = auth.role === 'user'
+  const show = (id: EntryId) => isEntryVisible(surface, id) && entryAllowedForRole(id, auth.role)
   const reorderable = show('sidebar.folderReorder')
   const noSensors = useSensors()
   const headerControl = surface.narrow ? 'h-10 w-10' : 'h-7 w-7'
@@ -1070,7 +1081,6 @@ export function SessionSidebar({
   // when the operator has enabled the ID/PW lane AND the current visitor
   // is authenticated via that lane. For loopback / API_KEY-only / open
   // modes the button is hidden.
-  const auth = useAuth()
   const showLogout = auth.mode === 'login-required' && auth.authenticated
   // PRP-0273 (CTR-0096 v4): Sign out sits next to +, so it asks first.
   const [signOutOpen, setSignOutOpen] = useState(false)
@@ -1456,9 +1466,12 @@ export function SessionSidebar({
         onRequestDelete={setDeleteTarget}
         onDragStart={handleSessionDragStart}
         onDragEnd={handleSessionDragEnd}
+        canRemove={!isUserRole || (session.created_by?.id !== undefined && session.created_by.id === auth.userId)}
       />
     ),
     [
+      auth.userId,
+      isUserRole,
       currentThreadId,
       folders,
       handleSessionDragEnd,

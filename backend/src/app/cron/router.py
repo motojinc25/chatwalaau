@@ -23,7 +23,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.auth import verify_api_key
+from app.auth import Identity, verify_api_key
 from app.core.config import settings
 from app.cron import store
 from app.cron.models import CronJobCreate, CronJobUpdate, apply_update, build_record
@@ -45,11 +45,15 @@ async def list_jobs() -> dict:
     return {"jobs": store.list_jobs()}
 
 
-@router.post("/jobs", dependencies=[Depends(verify_api_key)])
-async def create_job(body: CronJobCreate) -> dict:
-    """Create a job (created_by=user, enabled per request) with a computed next_run_at."""
+@router.post("/jobs")
+async def create_job(body: CronJobCreate, identity: Identity = Depends(verify_api_key)) -> dict:
+    """Create a job (created_by=user, enabled per request) with a computed next_run_at.
+
+    ``created_by_person`` names who made it (PRP-0277, UDR-0257 D5), so a job outliving its maker is visible.
+    """
     _require_enabled()
     record = build_record(body, created_by="user")
+    record["created_by_person"] = f"{identity.source}:{identity.subject}"
     store.save_job(record)
     logger.info("cron job created: %s (%s)", record["id"], record["schedule"].get("type"))
     return record

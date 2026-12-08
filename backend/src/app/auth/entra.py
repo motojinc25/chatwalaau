@@ -8,7 +8,7 @@ the ID token is read once to learn who signed in.
   because the browser comes back from Microsoft by a cross-site navigation) names the pending flow, which is kept
   in memory for 10 minutes and used once.
 - ``GET /api/auth/entra/callback``: finish. ``msal`` checks state, nonce and PKCE. The tenant must be the configured
-  one, and the person must hold the app role ``Admin`` (until PRP-0277 adds ``User``).
+  one, and the person must hold the app role ``Admin`` or ``User`` (PRP-0277, UDR-0257 D1).
 - ``GET /api/auth/entra/logout``: leave Entra too (only with ``ENTRA_SIGN_OUT=true``).
 
 The redirect URI is ``ENTRA_REDIRECT_URI`` only; nothing is built from the Host header (UDR-0256 D2).
@@ -28,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app.auth import audit
+from app.auth.roles import role_from_claims
 from app.auth.session_store import ENTRA, get_session_store
 from app.auth.web_auth import _cookie_secure_for_request, _set_session_cookie
 from app.core.config import settings
@@ -36,8 +37,9 @@ _logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth/entra", tags=["Web Auth"])
 
-#: The app role that may sign in (UDR-0256 D5). PRP-0277 adds ``User``.
+#: App role values that may sign in: ``Admin`` and, since PRP-0277, ``User`` (UDR-0257 D1).
 ADMIN_ROLE = "Admin"
+USER_ROLE = "User"
 #: Cookie that names the pending flow; scoped to this router's path.
 FLOW_COOKIE = "chatwalaau_entra_flow"
 FLOW_PATH = "/api/auth/entra"
@@ -235,15 +237,15 @@ async def entra_callback(request: Request) -> Response:
     oid = str(claims.get("oid", ""))
     if tenant.lower() != settings.entra_tenant_id.strip().lower() or not oid:
         return _refuse(request, pending, "wrong_tenant")
-    roles = claims.get("roles") or []
-    if ADMIN_ROLE not in roles:
+    role = role_from_claims(claims.get("roles") or [])
+    if role is None:
         return _refuse(request, pending, "not_assigned")
     name = str(claims.get("preferred_username") or claims.get("name") or oid)
     user_id = f"{tenant.lower()}:{oid}"
     session = await get_session_store().create(
-        name, method=ENTRA, user_id=user_id, max_age_seconds=settings.entra_session_max_seconds
+        name, method=ENTRA, user_id=user_id, max_age_seconds=settings.entra_session_max_seconds, role=role
     )
-    audit.record("sign_in", method=ENTRA, client=_client_host(request), username=name, user_id=user_id, role=ADMIN_ROLE)
+    audit.record("sign_in", method=ENTRA, client=_client_host(request), username=name, user_id=user_id, role=role)
     response = _popup_page(True) if pending.popup else RedirectResponse(pending.return_to, status_code=302)
     _set_session_cookie(response, session.token, request)
     _set_flow_cookie(response, request, "", 0)

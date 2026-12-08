@@ -224,6 +224,8 @@ class StatusResponse(BaseModel):
     method: str | None = None
     user_id: str | None = None
     entra_sign_out: bool = False
+    # CTR-0094 v9 (PRP-0277): ``admin`` or ``user``; the SPA hides what a User may not do.
+    role: str | None = None
     # PRP-0068 / CTR-0094 v5 / UDR-0044 D1: running app version (equals
     # backend/pyproject.toml [project].version). Always serialised; v4
     # clients that ignore the field see no behaviour change. The SPA
@@ -240,6 +242,7 @@ class MeResponse(BaseModel):
     username: str
     source: Literal["loopback", "api-key", "session"]
     method: str | None = None
+    role: str = "admin"
 
 
 # ---- Endpoints ----
@@ -339,6 +342,7 @@ async def me(identity: Identity = Depends(verify_api_key)) -> MeResponse:
         username=identity.subject,
         source=identity.source,
         method=identity.method or None,
+        role=identity.role,
     )
 
 
@@ -400,6 +404,7 @@ async def status(request: Request) -> StatusResponse:
                     method=record.method,
                     user_id=record.user_id or None,
                     entra_sign_out=sign_out,
+                    role=record.role,
                 )
         return StatusResponse(
             mode="login-required",

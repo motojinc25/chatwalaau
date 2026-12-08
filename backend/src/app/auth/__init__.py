@@ -94,6 +94,8 @@ class Identity:
     method: str = ""
     #: ``<tid>:<oid>`` for an Entra session.
     user_id: str = ""
+    #: ``admin`` or ``user`` (PRP-0277, UDR-0257). Only an Entra session can be ``user``.
+    role: str = "admin"
 
 
 _LOCAL = Identity(subject="local", source="loopback")
@@ -197,7 +199,29 @@ async def _try_session_lane(request: Request) -> Identity | None:
         source="session",
         method=getattr(record, "method", ""),
         user_id=getattr(record, "user_id", ""),
+        role=getattr(record, "role", "admin") or "admin",
     )
+
+
+_MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _admit_session(request: Request, identity: Identity) -> Identity:
+    """Apply the role table to a session identity and audit its writes (CTR-0298, UDR-0257 D2, D5)."""
+    from app.auth import audit, roles
+
+    roles.enforce_operation(request, identity.role)
+    if request.method in _MUTATING:
+        audit.record(
+            "request",
+            method=identity.method or "password",
+            client=request.client.host if request.client else None,
+            actor=identity.user_id or identity.subject,
+            role=identity.role,
+            op=f"{request.method} {roles.route_template(request)}",
+            target=dict(request.path_params),
+        )
+    return identity
 
 
 def _store() -> key_store.KeyStore:
@@ -238,7 +262,7 @@ async def verify_api_key(request: Request) -> Identity:
     """
     session_identity = await _try_session_lane(request)
     if session_identity is not None:
-        return session_identity
+        return _admit_session(request, session_identity)
 
     bearer = _extract_bearer(request)
     failure: HTTPException | None = None
@@ -283,7 +307,7 @@ async def verify_api_key_no_loopback(request: Request) -> Identity:
 
     session_identity = await _try_session_lane(request)
     if session_identity is not None:
-        return session_identity
+        return _admit_session(request, session_identity)
 
     bearer = _extract_bearer(request)
     if bearer is not None:
@@ -372,7 +396,11 @@ async def verify_key_admin(request: Request) -> Identity:
     """
     session_identity = await _try_session_lane(request)
     if session_identity is not None:
-        return session_identity
+        if session_identity.role != "admin":
+            from app.auth.roles import ADMIN_ONLY_DETAIL
+
+            raise HTTPException(status_code=403, detail=ADMIN_ONLY_DETAIL)
+        return _admit_session(request, session_identity)
 
     bearer = _extract_bearer(request)
     failure: HTTPException | None = None

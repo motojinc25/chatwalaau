@@ -520,7 +520,11 @@ def _build_tools_and_instructions(
 
     # Context providers (CTR-0043, PRP-0024)
     context_providers: list[Any] = [history_provider]
-    middleware: list[Any] = [*computer_middleware]
+    # PRP-0277 (UDR-0257 D2): a User's run never calls host, automation or memory tools. First, so it runs
+    # before any other function middleware.
+    from app.auth.roles import role_tool_guard
+
+    middleware: list[Any] = [role_tool_guard, *computer_middleware]
     # Per-agent Skills subset (PRP-0117, UDR-0100 D2/D3): when the active agent has a
     # tool_allowlist, only the selected skill names survive (an allow-list with no
     # skill entries yields the empty set -> no skills). None => inherit all.

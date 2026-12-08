@@ -562,6 +562,8 @@ export interface SessionSummary {
   image_count: number
   pinned_at: string | null
   folder_id: string | null
+  /** Who started the chat (PRP-0277, CTR-0015 v7); absent for chats made by a key, the CLI or before v0.234.0. */
+  created_by?: { id: string; name: string } | null
   source?: 'ag-ui' | 'openai-api' | 'teams'
   /**
    * Auto Session Title pending state (PRP-0077, CTR-0109). True while the

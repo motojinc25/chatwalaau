@@ -74,7 +74,8 @@ from app.agui.agent_registry import AgentRegistry
 from app.agui.refusal_text import split_text_refusal
 from app.agui.sanitize import TextSanitizer
 from app.agui.token_usage import context_base_tokens, turn_summary
-from app.auth import is_client_loopback, verify_api_key
+from app.auth import Identity, is_client_loopback, verify_api_key
+from app.auth.roles import begin_run_role, harness_allowed
 from app.computer_use.glow import end_run as end_computer_use_run
 from app.computer_use.state import begin_run as begin_computer_use_run
 from app.core import provider_errors
@@ -1193,6 +1194,7 @@ async def _stream_with_reasoning(
     request_body: AGUIRequest,
     *,
     local_origin: bool = False,
+    role: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Stream AG-UI events including REASONING_* for text_reasoning content.
 
@@ -1206,6 +1208,9 @@ async def _stream_with_reasoning(
     encoder = EventEncoder()
     thread_id = request_body.thread_id or _generate_id()
     run_id = request_body.run_id or _generate_id()
+    # PRP-0277 (UDR-0257 D2): the role of the person who started this run, read by role_tool_guard on every
+    # lane below (workflow nodes, the Prompt agent). None: not a signed-in person, no limit.
+    begin_run_role(role)
     # PRP-0232 / UDR-0215 D11: while a phase of this chat's AI discussion runs, a turn on the
     # thread is refused before any model call, on every lane -- the phase and the turn would
     # both write the chat and the turn's history would miss the phase's messages.
@@ -1296,6 +1301,14 @@ async def _stream_with_reasoning(
     # state.workflow_id above) the endpoint runs the active Prompt agent byte-for-byte.
     _harness_id = (request_body.state or {}).get("harness_id") if request_body.state else None
     _harness_ctx: tuple[Any, Any, str] | None = None
+    if _harness_id and not harness_allowed(role):
+        # PRP-0277 (UDR-0257 D2): a harness agent brings its own shell.
+        yield encoder.encode(RunStartedEvent(type=EventType.RUN_STARTED, run_id=run_id, thread_id=thread_id))
+        yield encoder.encode(
+            RunErrorEvent(type=EventType.RUN_ERROR, message="Harness agents need the Admin role.", code="admin_only")
+        )
+        yield encoder.encode(RunFinishedEvent(type=EventType.RUN_FINISHED, run_id=run_id, thread_id=thread_id))
+        return
     if _harness_id:
         from app.agent.harness.runtime import agent_for_thread as _harness_agent_for_thread
         from app.agent.harness.spec import HarnessAgentError as _HarnessAgentError
@@ -2798,8 +2811,8 @@ def register_agui_endpoints(app: FastAPI, *, agent_registry: AgentRegistry) -> N
     AgentRegistry is created by agent_factory (CTR-0070).
     """
 
-    @app.post("/ag-ui/", tags=["AG-UI"], dependencies=[Depends(verify_api_key)])
-    async def agui_endpoint(request_body: AGUIRequest, request: Request):
+    @app.post("/ag-ui/", tags=["AG-UI"])
+    async def agui_endpoint(request_body: AGUIRequest, request: Request, identity: Identity = Depends(verify_api_key)):
         # H7 (PRP-0189, UDR-0171 D1): the one place the caller's address is known.
         local_origin = is_client_loopback(request.client.host if request.client else None)
         # PRP-0231 / UDR-0214 D1: the WHOLE response keeps itself alive -- every lane sends
@@ -2808,7 +2821,11 @@ def register_agui_endpoints(app: FastAPI, *, agent_registry: AgentRegistry) -> N
         # D2-D4 unchanged). D2: a stream the client closes early is logged once.
         from app.agui.keepalive import with_keepalive
 
-        stream = with_keepalive(_stream_with_reasoning(agent_registry, request_body, local_origin=local_origin))
+        # PRP-0277 (UDR-0257 D2): the role of a signed-in person; None for keys and the same machine.
+        role = identity.role if identity.source == "session" else None
+        stream = with_keepalive(
+            _stream_with_reasoning(agent_registry, request_body, local_origin=local_origin, role=role)
+        )
         return StreamingResponse(
             _log_dropped_stream(
                 stream,

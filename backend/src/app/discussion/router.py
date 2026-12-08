@@ -167,6 +167,14 @@ async def list_decisions(verdict: str = "all", q: str = "", limit: int = 50, off
 
 @router.post("")
 async def create_discussion(body: CreateBody, identity: Identity = Depends(verify_api_key)) -> dict[str, Any]:
+    # PRP-0277 (UDR-0257 D3): code analysis reads the coding workspace, so a User needs user_coding_allowed.
+    from app.auth.roles import harness_allowed
+
+    wants_code = body.code_folder is not None or any("code" in (s.tools or []) for s in body.participants)
+    if wants_code and not harness_allowed(identity.role):
+        raise HTTPException(
+            status_code=403, detail={"error": "admin_only", "message": "Code analysis needs the Admin role."}
+        )
     thread_id, run = _call(
         controller.create_discussion,
         brief={"topic": body.topic.strip(), "goal": body.goal.strip(), "constraints": body.constraints.strip()},

@@ -5,6 +5,7 @@ pinning, and deleting sessions.
 Session files are stored in the .sessions/ directory.
 """
 
+import contextlib
 from datetime import UTC, datetime
 import json
 import logging
@@ -21,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from app.auth import verify_api_key
+from app.auth import Identity, roles, verify_api_key
 from app.core.config import settings
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
 from app.session import index_store, translation
@@ -151,8 +152,34 @@ def _touch_initial_folder(folder_id: str | None) -> None:
         logger.warning("Failed to touch folder %s after creating a chat in it", folder_id)
 
 
-@router.post("/{thread_id}/init", dependencies=[Depends(verify_api_key)])
-async def init_session(thread_id: str, body: InitSessionRequest) -> dict[str, Any]:
+def _owned(thread_id: str, identity: Identity = Depends(verify_api_key)) -> Identity:
+    """A User may delete, archive or rewind only a chat they started (PRP-0277, UDR-0257 D4); 403 ``not_owner``.
+
+    An Admin, ID/password, an API key and the same machine act on any chat. A chat without ``created_by`` (made
+    before v0.234.0, or by a key or the CLI) is the Admins'.
+    """
+    if identity.role != roles.USER:
+        return identity
+    try:
+        data = read_session_json(thread_id)
+    except SessionUnavailableError as exc:
+        raise _unavailable(exc) from exc
+    if data is not None and not roles.owns(identity, data):
+        raise HTTPException(status_code=403, detail=roles.NOT_OWNER_DETAIL)
+    return identity
+
+
+def _stamp_author(data: dict[str, Any], identity: Identity) -> None:
+    """Record who started a chat (PRP-0277, UDR-0257 D4), at the top level so older releases keep it."""
+    author = roles.author_of(identity)
+    if author is not None:
+        data["created_by"] = author
+
+
+@router.post("/{thread_id}/init")
+async def init_session(
+    thread_id: str, body: InitSessionRequest, identity: Identity = Depends(verify_api_key)
+) -> dict[str, Any]:
     """Initialize an empty session file before agent processing starts.
 
     Creates the session JSON so it appears in the sidebar immediately.
@@ -181,6 +208,7 @@ async def init_session(thread_id: str, body: InitSessionRequest) -> dict[str, An
         "folder_id": folder_id,
         "messages": [],
     }
+    _stamp_author(data, identity)
     # User Preference Memory (PRP-0075, CTR-0105, UDR-0051 D3): capture the
     # FROZEN User Profile snapshot at session start. It is reused for every turn
     # of this session (and on reload); the live .agent/USER.md may change later
@@ -617,6 +645,7 @@ async def search_sessions(q: str = "") -> list[dict[str, Any]]:
                     "image_count": data.get("image_count", 0),
                     "pinned_at": data.get("pinned_at"),
                     "folder_id": data.get("folder_id"),
+                    "created_by": data.get("created_by"),
                     "snippet": snippet,
                 }
             )
@@ -625,8 +654,8 @@ async def search_sessions(q: str = "") -> list[dict[str, Any]]:
     return results
 
 
-@router.post("/import", dependencies=[Depends(verify_api_key)])
-async def import_session(file: UploadFile) -> dict[str, Any]:
+@router.post("/import")
+async def import_session(file: UploadFile, identity: Identity = Depends(verify_api_key)) -> dict[str, Any]:
     """Import a chat from a ZIP bundle as a brand-new session (CTR-0015 v1.15).
 
     The bundle is untrusted input (UDR-0062 D5): size / entry caps, zip-slip
@@ -641,9 +670,19 @@ async def import_session(file: UploadFile) -> dict[str, Any]:
     """
     zip_bytes = await file.read()
     try:
-        return import_bundle(zip_bytes)
+        result = import_bundle(zip_bytes)
     except BundleValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # The person who imports a chat owns the copy (PRP-0277, UDR-0257 D4).
+    if roles.author_of(identity) is not None and result.get("thread_id"):
+
+        def stamp(data: dict[str, Any]) -> bool:
+            _stamp_author(data, identity)
+            return True
+
+        with contextlib.suppress(Exception):
+            update_session_json(result["thread_id"], stamp)
+    return result
 
 
 @router.get("/{thread_id}", dependencies=[Depends(verify_api_key)])
@@ -905,8 +944,10 @@ def _to_maf_message_dict(msg: SaveMessageItem) -> dict[str, Any]:
     return result
 
 
-@router.post("/{thread_id}/messages", dependencies=[Depends(verify_api_key)])
-async def save_messages(thread_id: str, body: SaveMessagesRequest) -> dict[str, Any]:
+@router.post("/{thread_id}/messages")
+async def save_messages(
+    thread_id: str, body: SaveMessagesRequest, identity: Identity = Depends(verify_api_key)
+) -> dict[str, Any]:
     """Save new messages to a session file.
 
     Called by the frontend after an AG-UI stream completes.
@@ -931,7 +972,7 @@ async def save_messages(thread_id: str, body: SaveMessagesRequest) -> dict[str, 
         folder_id = _initial_folder_id(thread_id, body.folder_id)
         if folder_id:
             created_in_folder.append(folder_id)
-        return {
+        record: dict[str, Any] = {
             "thread_id": thread_id,
             "title": "",
             "created_at": now,
@@ -941,6 +982,8 @@ async def save_messages(thread_id: str, body: SaveMessagesRequest) -> dict[str, 
             "folder_id": folder_id,
             "messages": [],
         }
+        _stamp_author(record, identity)
+        return record
 
     def append(data: dict[str, Any]) -> bool:
         existing = data.get("messages")
@@ -1071,7 +1114,7 @@ async def _reset_harness_conversation(thread_id: str, *, reason: str, keep_snaps
         logger.exception("Failed to reset harness conversation for session %s", thread_id)
 
 
-@router.post("/{thread_id}/truncate", dependencies=[Depends(verify_api_key)])
+@router.post("/{thread_id}/truncate", dependencies=[Depends(_owned)])
 async def truncate_session(thread_id: str, body: TruncateRequest) -> dict[str, Any]:
     """Truncate session messages from a given index onward.
 
@@ -1103,7 +1146,7 @@ async def truncate_session(thread_id: str, body: TruncateRequest) -> dict[str, A
     return {"status": "truncated", "thread_id": thread_id, "message_count": data.get("message_count", 0)}
 
 
-@router.delete("/{thread_id}/messages/{index}", dependencies=[Depends(verify_api_key)])
+@router.delete("/{thread_id}/messages/{index}", dependencies=[Depends(_owned)])
 async def delete_message(thread_id: str, index: int, expected_id: str | None = None) -> dict[str, Any]:
     """Delete a single message at the given index from a session.
 
@@ -1155,8 +1198,10 @@ class ForkRequest(BaseModel):
 _FORK_INHERITED_FIELDS = ("user_profile_snapshot", "agent_memory_snapshot", "harness_project")
 
 
-@router.post("/{thread_id}/fork", dependencies=[Depends(verify_api_key)])
-async def fork_session(thread_id: str, body: ForkRequest) -> dict[str, Any]:
+@router.post("/{thread_id}/fork")
+async def fork_session(
+    thread_id: str, body: ForkRequest, identity: Identity = Depends(verify_api_key)
+) -> dict[str, Any]:
     """Fork a session up to a given message index ("Branch in new chat").
 
     Creates a COMPLETE, independent session holding messages[0:up_to_index+1]
@@ -1191,6 +1236,8 @@ async def fork_session(thread_id: str, body: ForkRequest) -> dict[str, Any]:
         "messages": forked_messages,
         "forked_from": {"thread_id": thread_id, "up_to_index": body.up_to_index},
     }
+    # A branch belongs to whoever makes it (PRP-0277, UDR-0257 D4).
+    _stamp_author(new_data, identity)
     for field in _FORK_INHERITED_FIELDS:
         if field in data:
             new_data[field] = data[field]
@@ -1343,7 +1390,7 @@ async def regenerate_session_title(thread_id: str) -> dict[str, Any]:
     return {"status": "applied", "thread_id": thread_id, "title": data["title"]}
 
 
-@router.post("/{thread_id}/archive", dependencies=[Depends(verify_api_key)])
+@router.post("/{thread_id}/archive", dependencies=[Depends(_owned)])
 async def archive_session(thread_id: str) -> dict[str, str]:
     """Archive a session by moving it out of the session directory into ``.archived/``.
 
@@ -1440,7 +1487,7 @@ async def pin_session(thread_id: str, body: PinRequest) -> dict[str, Any]:
     return {"status": "pinned" if body.pinned else "unpinned", "thread_id": thread_id, "pinned_at": data["pinned_at"]}
 
 
-@router.delete("/{thread_id}", dependencies=[Depends(verify_api_key)])
+@router.delete("/{thread_id}", dependencies=[Depends(_owned)])
 async def delete_session(thread_id: str) -> dict[str, str]:
     """Delete a session file and its uploaded files."""
     path = session_path(thread_id)

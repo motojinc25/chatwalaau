@@ -31,6 +31,7 @@ import { EMPTY_WORKFLOW_RUN, reduceWorkflowEvent, type WorkflowRunState } from '
 import { WorkflowRunCanvas } from '@/components/WorkflowRunCanvas'
 import { useActiveModel } from '@/hooks/useActiveModel'
 import type { UpdateTranslations } from '@/hooks/useAnswerTranslation'
+import { useAuth } from '@/hooks/useAuth'
 import { useChat } from '@/hooks/useChat'
 import { useChatScroll } from '@/hooks/useChatScroll'
 import { useDiscussion } from '@/hooks/useDiscussion'
@@ -51,6 +52,7 @@ import { lazyWithReload } from '@/lib/lazy-with-reload'
 import { requestImageEdit, uploadSessionImage } from '@/lib/maskApi'
 import { type McpAppHost, McpAppHostContext } from '@/lib/mcp-app-host'
 import { type EntryId, isEntryVisible, useChatSurfaceTier } from '@/lib/narrowSurface'
+import { entryAllowedForRole } from '@/lib/roleEntries'
 import { getHarnessRunTarget, getWorkflowRunTarget, RUN_TARGET_CHANGED_EVENT } from '@/lib/runTarget'
 import { cn } from '@/lib/utils'
 import type { ChatMessage, ImageRef, PersistedWorkflowRun, UsageInfo } from '@/types/chat'
@@ -186,7 +188,9 @@ export function ChatPanel({
     openRunTargetSurface()
     return true
   }, [openRunTargetSurface])
-  const show = (id: EntryId) => isEntryVisible(surface, id)
+  // PRP-0277 (UDR-0257 D6): a User does not see Live voice or the admin slash commands.
+  const auth = useAuth()
+  const show = (id: EntryId) => isEntryVisible(surface, id) && entryAllowedForRole(id, auth.role)
   // PRP-0186 (CTR-0221, UDR-0168 D4): the run-target is an entry in the composer's
   // control row now, not a labelled chip above it. The icon carries the KIND; the NAME
   // travels with it and the composer states it in `title` and `aria-label`, because an

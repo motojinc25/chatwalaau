@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 # Bump when the shape of an entry changes; a mismatch discards the file and
 # triggers a full rebuild (cheap, and safer than guessing at an old shape).
 # 2: PRP-0235 (UDR-0218 D3) -- a discussion chat's entry carries ``discussions`` (one row per run).
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 
 #: Index-only keys the session list response leaves out (the sidebar never needs them).
 INDEX_ONLY_KEYS: frozenset[str] = frozenset({"discussions"})
@@ -137,6 +137,8 @@ def read_session_metadata(path: Path) -> dict[str, Any] | None:
         "image_count": image_count,
         "pinned_at": data.get("pinned_at"),
         "folder_id": data.get("folder_id"),
+        # PRP-0277 (UDR-0257 D4): who started the chat; the SPA offers a User delete only on their own.
+        "created_by": data.get("created_by"),
         "source": data.get("source", "ag-ui"),
         # Auto Session Title pending state (PRP-0077, CTR-0109): drives the
         # sidebar spinner until the background title task finalizes.

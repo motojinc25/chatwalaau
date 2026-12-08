@@ -70,6 +70,10 @@ export interface AuthState {
   method: string | null
   /** PRP-0276: sign-out also leaves Entra (ENTRA_SIGN_OUT). */
   entraSignOut: boolean
+  /** PRP-0277: `admin` or `user` for an Entra session; null otherwise (nothing is hidden). */
+  role: string | null
+  /** PRP-0277: `<tid>:<oid>` of the signed-in Entra person; compared with a chat's `created_by.id`. */
+  userId: string | null
 }
 
 export type LoginResult = { ok: true } | { ok: false; reason: 'invalid-credentials' | 'disabled' | 'network' }
@@ -99,6 +103,8 @@ interface StatusPayload {
   method?: string | null
   user_id?: string | null
   entra_sign_out?: boolean
+  /** CTR-0094 v9 (PRP-0277). */
+  role?: string | null
 }
 
 /** Who a status describes, to notice that somebody else signed in (UDR-0256 D11). */
@@ -134,6 +140,8 @@ export function useAuth(): AuthState & AuthActions {
     methods: { password: false, entra: false },
     method: null,
     entraSignOut: false,
+    role: null,
+    userId: null,
   })
   // The last signed-in identity seen by this page, kept across a session loss.
   const identityRef = useRef<string | null>(null)
@@ -170,6 +178,8 @@ export function useAuth(): AuthState & AuthActions {
       methods: payload.methods ?? { password: payload.mode === 'login-required', entra: false },
       method: payload.authenticated ? (payload.method ?? null) : prev.method,
       entraSignOut: payload.entra_sign_out === true,
+      role: payload.authenticated ? (payload.role ?? null) : prev.role,
+      userId: payload.authenticated ? (payload.user_id ?? null) : prev.userId,
       // The server answered, so whatever we thought before, it is reachable now.
       backendUnreachable: false,
       mode: payload.mode,

@@ -110,6 +110,8 @@ class SessionToken:
     user_id: str = ""
     #: The sliding expiry never passes this (UDR-0256 D3). None: no upper bound.
     absolute_expires_at: datetime | None = None
+    #: ``admin`` or ``user`` (PRP-0277, UDR-0257). Records written before v0.234.0 are ``admin``.
+    role: str = "admin"
 
     def is_expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) >= self.expires_at
@@ -166,6 +168,7 @@ class SessionStore:
                     "method": rec.method,
                     "user_id": rec.user_id,
                     "absolute_expires_at": rec.absolute_expires_at.isoformat() if rec.absolute_expires_at else None,
+                    "role": rec.role,
                 }
                 for key, rec in self._store.items()
             ],
@@ -222,6 +225,7 @@ class SessionStore:
                     last_used_at=datetime.fromisoformat(str(entry["last_used_at"])),
                     expires_at=datetime.fromisoformat(str(entry["expires_at"])),
                     method=str(entry.get("method") or PASSWORD),
+                    role=str(entry.get("role") or "admin"),
                     user_id=str(entry.get("user_id") or ""),
                     absolute_expires_at=(
                         datetime.fromisoformat(str(entry["absolute_expires_at"]))
@@ -290,6 +294,7 @@ class SessionStore:
         method: str = PASSWORD,
         user_id: str = "",
         max_age_seconds: int | None = None,
+        role: str = "admin",
     ) -> SessionToken:
         """Issue a new session token for ``username``.
 
@@ -310,6 +315,7 @@ class SessionStore:
             method=method,
             user_id=user_id,
             absolute_expires_at=absolute,
+            role=role,
         )
         async with self._lock:
             # Token collision probability with 256-bit random is

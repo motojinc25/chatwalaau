@@ -47,6 +47,8 @@ interface CronJob {
   last_status: string | null
   state: string
   created_by: string
+  /** PRP-0277 (UDR-0257 D5): who made the job over the API, e.g. `session:ada@example.com`. */
+  created_by_person?: string
   // PRP-0097 task 4: system-managed jobs (e.g. webhook subscription maintenance) run an
   // internal handler and cannot be deleted by the operator.
   managed?: boolean
@@ -336,7 +338,10 @@ export function CronManager({ open, onOpenChange }: CronManagerProps) {
                       {job.schedule.type}
                       {!job.enabled && ' · off'}
                     </span>
-                    <span className="text-[10px] text-muted-foreground">next: {fmt(job.next_run_at)}</span>
+                    <span className="text-[10px] text-muted-foreground">
+                      next: {fmt(job.next_run_at)}
+                      {job.created_by_person ? ` · by ${job.created_by_person.replace(/^[a-z-]+:/, '')}` : ''}
+                    </span>
                   </button>
                 ))
               )}

@@ -369,6 +369,8 @@ class Settings(BaseSettings):
     coding_bash_timeout: int = 30
     coding_max_output_chars: int = 100000
     coding_max_turns: int = 50
+    # PRP-0277 (UDR-0257 D2): an Entra User may use the coding tools and harness agents. Off by default.
+    user_coding_allowed: bool = False
     # Upper bound on bytes read by file_read in a single call (PRP-0047).
     # Prevents memory/context blow-up on very large files.
     coding_file_read_max_bytes: int = 1_048_576

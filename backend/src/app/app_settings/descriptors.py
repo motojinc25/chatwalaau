@@ -760,6 +760,17 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         help="Captured stdout/stderr beyond this is truncated before it reaches the model.",
     ),
     SettingDescriptor(
+        "user_coding_allowed",
+        "Users may use coding tools",
+        "limits",
+        "bool",
+        SCOPE_RUNTIME,
+        help=(
+            "Let people with the Entra role User run the coding tools (file and shell) and harness agents. They act "
+            "with the server's own rights, so leave this off unless every User may administer the server."
+        ),
+    ),
+    SettingDescriptor(
         "coding_max_turns",
         "Coding agent max turns",
         "limits",
