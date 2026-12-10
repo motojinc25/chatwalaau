@@ -57,6 +57,7 @@ import {
 import { WeatherToolResults } from '@/components/WeatherCard'
 import { WorkflowProgressPanel, type WorkflowRunState } from '@/components/WorkflowProgressPanel'
 import { type UpdateTranslations, useAnswerTranslation } from '@/hooks/useAnswerTranslation'
+import type { QuestionEditMode } from '@/hooks/useChat'
 import { usePrivacyScreen } from '@/hooks/usePrivacyScreen'
 import { lazyWithReload } from '@/lib/lazy-with-reload'
 import { useChatSurfaceTier } from '@/lib/narrowSurface'
@@ -106,7 +107,14 @@ interface ChatMessageItemProps {
   messageIndex?: number
   isLoading?: boolean
   tts?: TTSControls
-  onEditUser?: (messageId: string, newContent: string) => void
+  onEditUser?: (messageId: string, newContent: string, mode?: QuestionEditMode) => void
+  /**
+   * Turns after this question (PRP-0279, CTR-0018 v5). Above 0, saving an edit asks first whether to
+   * remove them and re-run, or to replace only this question's answer.
+   */
+  laterTurns?: number
+  /** Whether "replace this answer only" is offered (the Prompt agent only; UDR-0259 D2). */
+  canReplaceTurn?: boolean
   /** Re-send a user turn whose send failed before committing (CTR-0004 v2, PRP-0110). */
   onRetryTurn?: (messageId: string) => void
   /** Re-send a turn whose reply was lost after committing (CTR-0004, PRP-0231, UDR-0214 D4). */
@@ -419,6 +427,8 @@ function ChatMessageItemImpl({
   isLoading,
   tts,
   onEditUser,
+  laterTurns = 0,
+  canReplaceTurn = false,
   onRetryTurn,
   onRetryLostTurn,
   onEditAssistant,
@@ -525,6 +535,9 @@ function ChatMessageItemImpl({
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState('')
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  // PRP-0279: the edited question waiting for the "later turns" choice (null: not asking).
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
+  const replaceButtonRef = useRef<HTMLButtonElement>(null)
   // Per-turn token detail (CTR-0030, PRP-0157). Opened from the in/out label.
   const [usageDetailOpen, setUsageDetailOpen] = useState(false)
   const editRef = useRef<HTMLTextAreaElement>(null)
@@ -544,13 +557,28 @@ function ChatMessageItemImpl({
       setEditing(false)
       return
     }
+    if (isUser && onEditUser && laterTurns > 0) {
+      // PRP-0279 (UDR-0259 D1): later turns would go -- ask first; the edit dialog stays open meanwhile.
+      setPendingQuestion(trimmed)
+      return
+    }
     if (isUser && onEditUser) {
       onEditUser(message.id, trimmed)
     } else if (!isUser && onEditAssistant) {
       onEditAssistant(message.id, trimmed)
     }
     setEditing(false)
-  }, [editValue, message.content, message.id, isUser, onEditUser, onEditAssistant])
+  }, [editValue, message.content, message.id, isUser, onEditUser, onEditAssistant, laterTurns])
+
+  const handleQuestionChoice = useCallback(
+    (mode: QuestionEditMode) => {
+      const text = pendingQuestion
+      setPendingQuestion(null)
+      setEditing(false)
+      if (text && onEditUser) onEditUser(message.id, text, mode)
+    },
+    [pendingQuestion, onEditUser, message.id],
+  )
 
   const handleEditKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -585,7 +613,7 @@ function ChatMessageItemImpl({
         <DialogHeader>
           <DialogTitle>{isUser ? 'Edit message' : 'Edit response'}</DialogTitle>
           <DialogDescription className="sr-only">
-            Revise the message text. Saving a question re-runs the conversation from that point; saving an answer
+            Revise the message text. Saving a question with later turns asks whether to keep them; saving an answer
             updates it in place.
           </DialogDescription>
         </DialogHeader>
@@ -1209,6 +1237,45 @@ function ChatMessageItemImpl({
         {/* Full-screen message edit modal (PRP-0084, CTR-0018 v1.3). Portaled,
             so its placement here is cosmetic; open is driven by `editing`. */}
         {renderEditForm()}
+
+        {/* PRP-0279 (CTR-0018 v5, UDR-0259 D1/D2): saving a question with later turns asks first.
+            The choice that removes nothing is focused, so Enter never removes turns. */}
+        <AlertDialog open={pendingQuestion !== null} onOpenChange={(open) => !open && setPendingQuestion(null)}>
+          <AlertDialogContent
+            onOpenAutoFocus={(e) => {
+              // The alert dialog focuses Cancel by default; the choice that removes nothing goes first.
+              if (!replaceButtonRef.current) return
+              e.preventDefault()
+              replaceButtonRef.current.focus()
+            }}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                This question has {laterTurns === 1 ? '1 later turn' : `${laterTurns} later turns`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {canReplaceTurn
+                  ? 'Replace only the answer to this question and keep the later turns, or remove them and continue ' +
+                    'the conversation from here. Kept turns still follow the earlier answer. Tools used by the ' +
+                    'answer run again.'
+                  : 'Saving removes the later turns and continues the conversation from here. Only a chat with ' +
+                    'the Prompt agent can replace a single answer. This cannot be undone.'}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={() => handleQuestionChoice('rewind')}>
+                Remove {laterTurns === 1 ? '1 later turn' : `${laterTurns} later turns`}
+              </AlertDialogAction>
+              {canReplaceTurn && (
+                <AlertDialogAction ref={replaceButtonRef} onClick={() => handleQuestionChoice('replace')}>
+                  Replace this answer only
+                </AlertDialogAction>
+              )}
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </div>
   )

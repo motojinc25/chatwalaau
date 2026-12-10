@@ -6,6 +6,7 @@ by the AG-UI thread_id (accessed via session.metadata["ag_ui_thread_id"]).
 """
 
 from collections.abc import Sequence
+import contextvars
 import logging
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,28 @@ MESSAGE_TYPE_ID = _current_message_type_id()
 # framework version that wrote them, so every one of these must keep loading.
 # `chat_message` is what v0.119.0 and earlier wrote (MAF <= 1.10).
 LEGACY_MESSAGE_TYPE_IDS = frozenset({"chat_message"})
+
+# PRP-0279 (UDR-0259 D3): a run that replaces one turn of the chat reads only the history BEFORE that turn's
+# question. Set by the AG-UI endpoint for its run (like the run role of UDR-0257); None reads the whole chat.
+_replace_turn_question: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "chatwalaau_replace_turn_question", default=None
+)
+
+
+def begin_replace_turn(question_id: str | None) -> None:
+    """Record that this run replaces the turn of ``question_id`` (None: an ordinary run)."""
+    _replace_turn_question.set(question_id)
+
+
+def history_before(raw_messages: list[dict[str, Any]], question_id: str | None) -> list[dict[str, Any]]:
+    """The stored messages before the question ``question_id`` (all of them for None or an unknown id)."""
+    if not question_id:
+        return raw_messages
+    for position, message in enumerate(raw_messages):
+        if isinstance(message, dict) and message.get("role") == "user" and message.get("message_id") == question_id:
+            return raw_messages[:position]
+    logger.warning("replace_turn: question %s is not in the chat; the whole history is used", question_id)
+    return raw_messages
 
 
 class FileHistoryProvider(HistoryProvider):
@@ -157,7 +180,8 @@ class FileHistoryProvider(HistoryProvider):
         if not data:
             return
 
-        raw_messages = data.get("messages", [])
+        # PRP-0279 (UDR-0259 D3): replacing a turn, the model sees only what came before its question.
+        raw_messages = history_before(data.get("messages", []), _replace_turn_question.get())
         if not raw_messages:
             return
 

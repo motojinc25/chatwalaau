@@ -1189,6 +1189,41 @@ def _provider_name(model: str | None) -> str:
         return ""
 
 
+def _replace_turn_refusal(request_body: AGUIRequest, thread_id: str) -> tuple[str, str] | None:
+    """Start a ``state.replace_turn`` run, or say why it is refused (PRP-0279, UDR-0259 D2, D3).
+
+    Always sets the run's history cut (None for an ordinary run), so a cut never leaks into a later run.
+    """
+    from app.session.provider import begin_replace_turn
+
+    begin_replace_turn(None)
+    state = request_body.state if isinstance(request_body.state, dict) else {}
+    raw = state.get("replace_turn")
+    if raw is None:
+        return None
+    question_id = raw.get("question_id") if isinstance(raw, dict) else None
+    if not isinstance(question_id, str) or not question_id:
+        return "replace_unsupported", "replace_turn needs a question_id."
+    if state.get("workflow_id") or state.get("harness_id"):
+        return (
+            "replace_unsupported",
+            "Only a chat with the Prompt agent can replace one answer. Remove the later turns instead.",
+        )
+    from app.session.storage import read_session_json
+
+    try:
+        data = read_session_json(thread_id) or {}
+    except Exception:
+        data = {}
+    messages = data.get("messages") if isinstance(data.get("messages"), list) else []
+    if not any(
+        isinstance(m, dict) and m.get("role") == "user" and m.get("message_id") == question_id for m in messages
+    ):
+        return "history_changed", "This chat changed in another tab or window. Nothing was changed."
+    begin_replace_turn(question_id)
+    return None
+
+
 async def _stream_with_reasoning(
     agent_registry: AgentRegistry,
     request_body: AGUIRequest,
@@ -1225,6 +1260,17 @@ async def _stream_with_reasoning(
                 code="discussion_active",
             )
         )
+        yield encoder.encode(RunFinishedEvent(type=EventType.RUN_FINISHED, run_id=run_id, thread_id=thread_id))
+        return
+
+    # PRP-0279 (UDR-0259 D2, D3): an edited question that replaces only its own turn. The run reads the history
+    # before that question; refused before any model call when the chat does not hold it, or on a lane whose own
+    # history or progress follows the last turn (a workflow, a harness agent).
+    replace_refusal = _replace_turn_refusal(request_body, thread_id)
+    if replace_refusal:
+        code, message = replace_refusal
+        yield encoder.encode(RunStartedEvent(type=EventType.RUN_STARTED, run_id=run_id, thread_id=thread_id))
+        yield encoder.encode(RunErrorEvent(type=EventType.RUN_ERROR, message=message, code=code))
         yield encoder.encode(RunFinishedEvent(type=EventType.RUN_FINISHED, run_id=run_id, thread_id=thread_id))
         return
 

@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 import uuid
 
@@ -1257,6 +1257,70 @@ async def edit_message(thread_id: str, index: int, body: EditMessageRequest) -> 
     # The model's own copy of the conversation no longer matches (UDR-0119 D11), as after a delete.
     await _reset_harness_conversation(thread_id, reason="message_edited")
     return {"status": "edited", "thread_id": thread_id, "message_id": body.expected_id}
+
+
+class ReplaceTurnRequest(BaseModel):
+    """Replace one turn -- a question and its answer -- in place (PRP-0279, CTR-0015 v9)."""
+
+    # The ids the sending tab holds for the turn, the question first. Required: a replace never lands on another turn.
+    expected_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(..., min_length=1, max_length=200)
+    messages: list[SaveMessageItem] = Field(..., min_length=1, max_length=50)
+
+
+def _turn_end(messages: list[Any], start: int) -> int:
+    """The position after the turn that starts at the question ``start``: the next user message, or the end."""
+    for position in range(start + 1, len(messages)):
+        message = messages[position]
+        if isinstance(message, dict) and message.get("role") == "user":
+            return position
+    return len(messages)
+
+
+@router.put("/{thread_id}/turns/{index}", dependencies=[Depends(_owned)])
+async def replace_turn(thread_id: str, index: int, body: ReplaceTurnRequest) -> dict[str, Any]:
+    """Replace one turn of the chat, keeping every turn before and after it (PRP-0279, UDR-0259 D4).
+
+    The turn is the question found by ``expected_ids[0]`` (by id first, like an answer edit) and every message up
+    to the next question. Its stored ids must be exactly ``expected_ids``, else 409 history_changed; ``messages``
+    take its place in one locked write. 422 not_a_question when the id is an answer; 409 discussion_active during
+    a discussion. Translations keyed by an id that the new messages keep stay (D5).
+    """
+    not_question = False
+    replacement = [_to_maf_message_dict(m) for m in body.messages]
+
+    def replace(data: dict[str, Any]) -> bool:
+        nonlocal not_question
+        _refuse_open_discussion(data)
+        messages = data.get("messages", [])
+        start = _locate_for_edit(messages, index, body.expected_ids[0])
+        if messages[start].get("role") != "user":
+            not_question = True
+            return False
+        end = _turn_end(messages, start)
+        stored = [m.get("message_id") if isinstance(m, dict) else None for m in messages[start:end]]
+        if len(stored) != len(body.expected_ids) or any(
+            have and have != want for have, want in zip(stored, body.expected_ids, strict=True)
+        ):
+            raise _history_changed()
+        outside = {m.get("message_id") for m in messages[:start] + messages[end:] if isinstance(m, dict)}
+        if any(m.get("message_id") in outside for m in replacement if m.get("message_id")):
+            raise _history_changed()
+        data["messages"] = messages[:start] + replacement + messages[end:]
+        data["message_count"] = len(data["messages"])
+        data["image_count"] = _count_images(data["messages"])
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        translation.prune(data)
+        return True
+
+    data = _update_session_or_error(thread_id, replace)
+    if not_question:
+        raise HTTPException(
+            status_code=422, detail={"error": "not_a_question", "message": "Only a question starts a turn."}
+        )
+    logger.info("Replaced the turn of question %s in session %s", body.expected_ids[0], thread_id)
+    # The model's own copy of the conversation no longer matches (UDR-0119 D11).
+    await _reset_harness_conversation(thread_id, reason="question_edited")
+    return {"status": "replaced", "thread_id": thread_id, "message_count": data.get("message_count", 0)}
 
 
 class ForkRequest(BaseModel):

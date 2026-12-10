@@ -273,6 +273,7 @@ export function ChatPanel({
   const {
     messages,
     isLoading,
+    replacingId,
     saveRetry,
     sendMessage,
     runDirectTurn,
@@ -354,6 +355,19 @@ export function ChatPanel({
     (discussion.streaming || discussion.latest?.status === 'running' || discussion.latest?.status === 'summarizing')
   const discussionWaiting = discussionDrives && discussion.waiting
   // PRP-0235 (UDR-0218 D5): the speaker-selection trace sits before each round's first message.
+  // PRP-0279 (CTR-0018 v5): how many turns follow each question, so saving an edit can ask first.
+  const laterTurns = useMemo(() => {
+    const counts: number[] = new Array(messages.length).fill(0)
+    let after = 0
+    for (let i = messages.length - 1; i >= 0; i--) {
+      counts[i] = after
+      if (messages[i].role === 'user') after += 1
+    }
+    return counts
+  }, [messages])
+  // Replacing one answer runs the Prompt agent only (UDR-0259 D2).
+  const canReplaceTurn = !selectedWorkflowId && !selectedHarnessId
+
   const selectionTraces = useMemo(() => {
     const rows = new Map<string, ReactNode>()
     if (!discussion.active) return rows
@@ -977,12 +991,15 @@ export function ChatPanel({
                   <ChatMessageItem
                     message={msg}
                     messageIndex={i}
-                    isLoading={isLoading && i === messages.length - 1}
+                    // A replaced turn streams its answer above the later turns (PRP-0279).
+                    isLoading={isLoading && (replacingId ? msg.id === replacingId : i === messages.length - 1)}
                     // TTS is withdrawn while Live speaks (CTR-0040, PRP-0188).
                     tts={liveActive ? undefined : tts}
                     // A discussion message belongs to its run: no edit, regenerate or delete
                     // (CTR-0276, PRP-0232 2.7).
                     onEditUser={msg.discussion ? undefined : editUserMessage}
+                    laterTurns={msg.role === 'user' ? laterTurns[i] : 0}
+                    canReplaceTurn={canReplaceTurn}
                     onRetryTurn={handleRetryTurn}
                     onRetryLostTurn={handleRetryLostTurn}
                     onEditAssistant={msg.discussion ? undefined : editAssistantMessage}
