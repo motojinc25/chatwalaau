@@ -1532,58 +1532,23 @@ export function useChat(options?: UseChatOptions) {
       if (savingRef.current) return
       setMessages((prev) => prev.map((msg) => (msg.id === messageId ? { ...msg, content: newContent } : msg)))
 
-      // Update backend session - we need to find the index and rewrite
-      // For simplicity, save the updated content by truncating and re-saving
       const current = messagesRef.current
       const idx = current.findIndex((m) => m.id === messageId)
       if (idx === -1) return
 
-      // Preserve everything except the text (in-place edit): generated images and
-      // tool results (toolCalls), attached images, reasoning, the activity log
-      // ordering, and usage. Re-saving content alone previously dropped tool_calls
-      // (generated images) and attachments, so they vanished on reload.
-      const original = current[idx]
-      const assistantMsg: Record<string, unknown> = { role: 'assistant', content: newContent, id: original.id }
-      if (original.reasoningBlocks && original.reasoningBlocks.length > 0) {
-        assistantMsg.reasoning = original.reasoningBlocks.map((r) => ({ id: r.id, content: r.content }))
-      }
-      if (original.toolCalls && original.toolCalls.length > 0) {
-        assistantMsg.tool_calls = original.toolCalls.map((t) => ({
-          id: t.id,
-          name: t.name,
-          status: t.status,
-          ...(t.args != null ? { args: t.args } : {}),
-          ...(t.result != null ? { result: t.result } : {}),
-        }))
-      }
-      if (original.activityLog && original.activityLog.length > 0) {
-        assistantMsg.activity_log = original.activityLog.map((a) => ({ type: a.type, id: a.id }))
-      }
-      if (original.images && original.images.length > 0) {
-        assistantMsg.images = original.images.map((im) => ({ uri: im.uri, media_type: im.media_type }))
-      }
-      if (original.usage) {
-        assistantMsg.usage = original.usage
-      }
-      if (original.mcpApp) {
-        assistantMsg.mcp_app = original.mcpApp
-      }
-
+      // PRP-0278 (CTR-0015 v8, UDR-0258 D1): the answer's text is replaced IN PLACE, in one request.
+      // This used to truncate the chat at the answer and save only the edited answer back, so every
+      // message after it vanished from the saved chat when an earlier answer was edited. The server
+      // keeps the answer's reasoning, tool calls, images, usage, MCP App and translations.
       const threadId = threadIdRef.current
-      fetch(`/api/sessions/${threadId}/truncate`, {
-        method: 'POST',
+      fetch(`/api/sessions/${threadId}/messages/${idx}`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(rewindBody(current, idx)),
+        body: JSON.stringify({ content: newContent, expected_id: messageId }),
       })
         .then(async (res) => {
           if (await recoverIfHistoryChanged(res)) return
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          const saved = await fetch(`/api/sessions/${threadId}/messages`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messages: [assistantMsg] }),
-          })
-          if (!saved.ok) throw new Error(`HTTP ${saved.status}`)
         })
         .catch(() => {
           onPersistErrorRef.current?.('The edit could not be saved. It will be missing after a reload.')

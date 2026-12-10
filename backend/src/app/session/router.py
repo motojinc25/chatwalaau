@@ -20,7 +20,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth import Identity, roles, verify_api_key
 from app.core.config import settings
@@ -1183,6 +1183,80 @@ async def delete_message(thread_id: str, index: int, expected_id: str | None = N
     await _reset_harness_conversation(thread_id, reason="message_deleted")
 
     return {"status": "deleted", "thread_id": thread_id, "message_count": data["message_count"]}
+
+
+class EditMessageRequest(BaseModel):
+    """Replace an answer's text in place (PRP-0278, CTR-0015 v8)."""
+
+    content: str = Field(..., max_length=1_000_000)
+    # The id the sending tab holds for that answer. Required: an edit never lands on another message.
+    expected_id: str = Field(..., min_length=1, max_length=200)
+
+
+def _locate_for_edit(messages: list[Any], index: int, expected_id: str) -> int:
+    """The stored position of the answer to edit, found by its id first (UDR-0258 D2).
+
+    A message without a stored id (saved before ids were kept) is found by ``index`` only when the SPA's
+    positions are the stored ones and nothing else could be meant. Anything else is 409 history_changed.
+    """
+    for position, message in enumerate(messages):
+        if isinstance(message, dict) and message.get("message_id") == expected_id:
+            return position
+    if (
+        0 <= index < len(messages)
+        and _indexes_are_visible_positions(messages)
+        and not messages[index].get("message_id")
+    ):
+        return index
+    raise _history_changed()
+
+
+@router.patch("/{thread_id}/messages/{index}", dependencies=[Depends(_owned)])
+async def edit_message(thread_id: str, index: int, body: EditMessageRequest) -> dict[str, Any]:
+    """Replace the text of one assistant answer, keeping every other message (PRP-0278, UDR-0258 D1).
+
+    The answer keeps its id, reasoning, tool calls, images, usage, MCP App and translations (which then say that
+    the original was edited); only its text parts become the new text. Nothing before or after it changes, in
+    one locked write. 409 history_changed when the id is not there, 422 for a user message
+    (editing a question asks again: truncate and send), 409 discussion_active during a discussion.
+    """
+    not_answer = False
+
+    def edit(data: dict[str, Any]) -> bool:
+        nonlocal not_answer
+        _refuse_open_discussion(data)
+        messages = data.get("messages", [])
+        position = _locate_for_edit(messages, index, body.expected_id)
+        message = messages[position]
+        if message.get("role") != "assistant":
+            not_answer = True
+            return False
+        contents = [c for c in message.get("contents") or [] if isinstance(c, dict)]
+        text_part = {"type": "text", "text": body.content}
+        texts = [i for i, c in enumerate(contents) if c.get("type") == "text"]
+        if texts:
+            # The first text part takes the new text; any further text parts were the same answer.
+            contents = [
+                text_part if i == texts[0] else c
+                for i, c in enumerate(contents)
+                if i == texts[0] or c.get("type") != "text"
+            ]
+        else:
+            # Keep reasoning first, as _to_maf_message_dict writes it.
+            contents.insert(sum(1 for c in contents if c.get("type") == "text_reasoning"), text_part)
+        message["contents"] = contents
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    _update_session_or_error(thread_id, edit)
+    if not_answer:
+        raise HTTPException(
+            status_code=422, detail={"error": "not_an_answer", "message": "Only an answer is edited in place."}
+        )
+    logger.info("Edited answer %s in session %s", body.expected_id, thread_id)
+    # The model's own copy of the conversation no longer matches (UDR-0119 D11), as after a delete.
+    await _reset_harness_conversation(thread_id, reason="message_edited")
+    return {"status": "edited", "thread_id": thread_id, "message_id": body.expected_id}
 
 
 class ForkRequest(BaseModel):
