@@ -61,6 +61,7 @@ import {
 import {
   ArchiveRestore,
   Braces,
+  ChartColumn,
   Download,
   FilePlus2,
   GripVertical,
@@ -117,6 +118,7 @@ import {
 } from '@/components/OntologyInspector'
 import { NewOntologyIriFields, newOntologyIriReady, OntologyIrisBlock } from '@/components/OntologyIri'
 import { MergeDialog } from '@/components/OntologyMerge'
+import { OntologyMetricsPane } from '@/components/OntologyMetrics'
 import { ShapesView } from '@/components/OntologyShapes'
 import { TableImportDialog } from '@/components/OntologyTableImport'
 import {
@@ -4061,6 +4063,13 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                           setShaclList({ title: finding.message, query })
                         }}
                       />
+                    ) : rightTab === 'metrics' ? (
+                      <OntologyMetricsPane
+                        ontologyId={selectedId}
+                        revision={revision}
+                        dirty={dirty}
+                        prefixes={model.document.prefixes}
+                      />
                     ) : rightTab === 'explain' ? (
                       <ExplainPane
                         request={explainRequest}
@@ -5023,7 +5032,7 @@ function CatalogRow(props: {
 
 // ---- Right pane: tab strip (PRP-0213, UDR-0195 D10 / D11) ---------------------------
 
-type RightTab = 'detail' | 'resources' | 'search' | 'history' | 'checks' | 'explain'
+type RightTab = 'detail' | 'resources' | 'search' | 'history' | 'checks' | 'metrics' | 'explain'
 
 const PANEL_TABS: { id: RightTab; label: string; Icon: typeof Info }[] = [
   { id: 'detail', label: 'Detail', Icon: Info },
@@ -5031,6 +5040,8 @@ const PANEL_TABS: { id: RightTab; label: string; Icon: typeof Info }[] = [
   { id: 'search', label: 'Search', Icon: Search },
   { id: 'history', label: 'History', Icon: History },
   { id: 'checks', label: 'Checks', Icon: ListChecks },
+  // PRP-0280 (UDR-0260): OWL 2 counts of the saved file.
+  { id: 'metrics', label: 'Metrics', Icon: ChartColumn },
   { id: 'explain', label: 'Explain', Icon: Lightbulb },
 ]
 

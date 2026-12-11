@@ -1,0 +1,312 @@
+/**
+ * Ontology metrics (CTR-0173 v20, PRP-0280 / UDR-0260).
+ *
+ * The right pane's Metrics tab: the OWL 2 counts of the SAVED file as stated (no imports, no
+ * inference) from GET /api/ontology/{id}/metrics -- entities (declared / referenced only / signature),
+ * the common axioms with Protege's totals, and the triple buckets that always add up to the total.
+ * The server does the counting; this pane only shows it. It reloads on every new revision.
+ */
+
+import { Loader2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { compactIri, type PrefixDecl } from '@/lib/ontologyModel'
+
+export interface OntologyMetrics {
+  metrics_version: number
+  revision: string
+  basis: string
+  triples: {
+    total: number
+    quads: number
+    named_graphs: number
+    in_axioms: number
+    header: number
+    undeclared: number
+    unmapped: number
+    undeclared_properties: { iri: string; count: number }[]
+    unmapped_predicates: { predicate: string; count: number }[]
+    truncated: boolean
+  }
+  entities: { kind: string; declared: number; referenced: number; signature: number }[]
+  axioms: {
+    rows: { group: string; kind: string; count: number }[]
+    logical: number
+    declarations: number
+    annotation: number
+    total: number
+    anonymous_class_expressions: number
+    axiom_annotations: number
+  }
+  ontology: { annotations: number; imports: number }
+  notes: { undeclared_individuals: number; punned: { iri: string; kinds: string[] }[]; punned_truncated: boolean }
+}
+
+export const AXIOM_GROUPS: { id: string; label: string }[] = [
+  { id: 'class', label: 'Class axioms' },
+  { id: 'object_property', label: 'Object property axioms' },
+  { id: 'data_property', label: 'Data property axioms' },
+  { id: 'assertion', label: 'Individual axioms' },
+  { id: 'unknown_kind', label: 'Property axioms (kind unknown)' },
+  { id: 'declaration', label: 'Declarations' },
+  { id: 'annotation', label: 'Annotation axioms' },
+]
+
+const ENTITY_LABELS: Record<string, string> = {
+  Class: 'Class',
+  ObjectProperty: 'Object property',
+  DataProperty: 'Data property',
+  AnnotationProperty: 'Annotation property',
+  NamedIndividual: 'Named individual',
+  Datatype: 'Datatype',
+}
+
+function Section(props: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-1">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{props.title}</h3>
+      {props.children}
+    </section>
+  )
+}
+
+function Num(props: { value: number; strong?: boolean }) {
+  return <td className={`px-2 py-0.5 text-right tabular-nums ${props.strong ? 'font-semibold' : ''}`}>{props.value}</td>
+}
+
+export function OntologyMetricsPane(props: {
+  ontologyId: string | null
+  revision: string | null
+  dirty: boolean
+  prefixes: PrefixDecl[]
+}) {
+  const { ontologyId, revision } = props
+  const [metrics, setMetrics] = useState<OntologyMetrics | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!ontologyId) {
+      setMetrics(null)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    fetch(`/api/ontology/${ontologyId}/metrics`)
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => null)
+          const detail = body?.detail
+          throw new Error(typeof detail === 'string' ? detail : (detail?.message ?? 'Failed to count the ontology'))
+        }
+        return res.json()
+      })
+      .then((body) => {
+        if (!cancelled) setMetrics(body as OntologyMetrics)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to count the ontology')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    // `revision` is a dependency on purpose: every save is counted again.
+    void revision
+    return () => {
+      cancelled = true
+    }
+  }, [ontologyId, revision])
+
+  if (!ontologyId) return <p className="p-3 text-xs text-zinc-500">Select an ontology to see its metrics.</p>
+  if (error) return <p className="p-3 text-xs text-red-600">{error}</p>
+  if (!metrics) {
+    return (
+      <p className="flex items-center gap-1 p-3 text-xs text-zinc-500">
+        <Loader2 className="h-3 w-3 animate-spin" /> Counting...
+      </p>
+    )
+  }
+  const short = (iri: string) => compactIri(iri, props.prefixes)
+  const t = metrics.triples
+  const a = metrics.axioms
+  const totals = metrics.entities.reduce(
+    (sum, row) => ({
+      declared: sum.declared + row.declared,
+      referenced: sum.referenced + row.referenced,
+      signature: sum.signature + row.signature,
+    }),
+    { declared: 0, referenced: 0, signature: 0 },
+  )
+  return (
+    <div data-testid="ontology-metrics" className="space-y-4 overflow-auto p-3 text-xs">
+      <div className="space-y-1 text-zinc-500">
+        <p>
+          Basis: OWL 2 structural specification (common axioms). Counts what the saved file states; imports and inferred
+          statements are not counted.
+        </p>
+        {props.dirty && <p className="text-amber-700">Unsaved changes are not counted.</p>}
+        {loading && (
+          <p className="flex items-center gap-1">
+            <Loader2 className="h-3 w-3 animate-spin" /> Counting the latest version...
+          </p>
+        )}
+      </div>
+
+      <Section title="Entities">
+        <table className="w-full" aria-label="Entities">
+          <thead className="text-zinc-500">
+            <tr>
+              <th className="px-2 py-0.5 text-left font-medium">Kind</th>
+              <th className="px-2 py-0.5 text-right font-medium">Declared</th>
+              <th className="px-2 py-0.5 text-right font-medium">Referenced only</th>
+              <th className="px-2 py-0.5 text-right font-medium">Signature</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.entities.map((row) => (
+              <tr key={row.kind} className="border-t">
+                <td className="px-2 py-0.5">{ENTITY_LABELS[row.kind] ?? row.kind}</td>
+                <Num value={row.declared} />
+                <Num value={row.referenced} />
+                <Num value={row.signature} />
+              </tr>
+            ))}
+            <tr className="border-t font-semibold">
+              <td className="px-2 py-0.5">Total</td>
+              <Num value={totals.declared} strong />
+              <Num value={totals.referenced} strong />
+              <Num value={totals.signature} strong />
+            </tr>
+          </tbody>
+        </table>
+      </Section>
+
+      <Section title="Axioms">
+        <table className="w-full" aria-label="Axioms">
+          <tbody>
+            {AXIOM_GROUPS.map((group) => {
+              const rows = a.rows.filter((row) => row.group === group.id)
+              if (rows.length === 0) return null
+              return [
+                <tr key={group.id}>
+                  <td colSpan={2} className="px-2 pt-2 text-[11px] font-medium text-zinc-500">
+                    {group.label}
+                  </td>
+                </tr>,
+                ...rows.map((row) => (
+                  <tr key={row.kind} className="border-t">
+                    <td className="px-2 py-0.5 pl-4">{row.kind}</td>
+                    <Num value={row.count} />
+                  </tr>
+                )),
+              ]
+            })}
+            <tr className="border-t-2">
+              <td className="px-2 py-0.5 pt-2">Logical axioms</td>
+              <Num value={a.logical} strong />
+            </tr>
+            <tr className="border-t">
+              <td className="px-2 py-0.5">Declarations</td>
+              <Num value={a.declarations} strong />
+            </tr>
+            <tr className="border-t">
+              <td className="px-2 py-0.5">Annotation axioms</td>
+              <Num value={a.annotation} strong />
+            </tr>
+            <tr className="border-t font-semibold">
+              <td className="px-2 py-0.5">Axioms</td>
+              <Num value={a.total} strong />
+            </tr>
+          </tbody>
+        </table>
+        <p className="text-zinc-500">
+          Anonymous class expressions: {a.anonymous_class_expressions}
+          {a.axiom_annotations > 0 && ` · Annotated axioms: ${a.axiom_annotations}`} · Ontology annotations:{' '}
+          {metrics.ontology.annotations} · Imports: {metrics.ontology.imports}
+        </p>
+      </Section>
+
+      <Section title="Triples">
+        <table className="w-full" aria-label="Triples">
+          <tbody>
+            <tr>
+              <td className="px-2 py-0.5">In axioms</td>
+              <Num value={t.in_axioms} />
+            </tr>
+            <tr className="border-t">
+              <td className="px-2 py-0.5">Ontology header</td>
+              <Num value={t.header} />
+            </tr>
+            <tr className="border-t">
+              <td className="px-2 py-0.5">Undeclared property (no OWL kind)</td>
+              <Num value={t.undeclared} />
+            </tr>
+            <tr className="border-t">
+              <td className="px-2 py-0.5">Not mapped</td>
+              <Num value={t.unmapped} />
+            </tr>
+            <tr className="border-t-2 font-semibold">
+              <td className="px-2 py-0.5">Triples</td>
+              <Num value={t.total} strong />
+            </tr>
+          </tbody>
+        </table>
+        {t.named_graphs > 0 && (
+          <p className="text-zinc-500">
+            {t.quads} quads across the default graph and {t.named_graphs} named graph{t.named_graphs === 1 ? '' : 's'}.
+            A triple stated in several graphs is counted once.
+          </p>
+        )}
+        {t.undeclared_properties.length > 0 && (
+          <div>
+            <p className="text-zinc-500">Properties used without a declaration (not counted as axioms):</p>
+            <ul className="pl-4">
+              {t.undeclared_properties.map((row) => (
+                <li key={row.iri} title={row.iri}>
+                  {short(row.iri)} <span className="text-zinc-500">({row.count})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {t.unmapped_predicates.length > 0 && (
+          <div>
+            <p className="text-zinc-500">Not mapped, by predicate:</p>
+            <ul className="pl-4">
+              {t.unmapped_predicates.map((row) => (
+                <li key={row.predicate} title={row.predicate}>
+                  {short(row.predicate)} <span className="text-zinc-500">({row.count})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {t.truncated && <p className="text-zinc-500">Only the first 50 entries of each list are shown.</p>}
+      </Section>
+
+      {(metrics.notes.undeclared_individuals > 0 || metrics.notes.punned.length > 0) && (
+        <Section title="Notes">
+          {metrics.notes.undeclared_individuals > 0 && (
+            <p>
+              {metrics.notes.undeclared_individuals} individual
+              {metrics.notes.undeclared_individuals === 1 ? ' is' : 's are'} typed but not declared as
+              owl:NamedIndividual.
+            </p>
+          )}
+          {metrics.notes.punned.length > 0 && (
+            <div>
+              <p>IRIs used as more than one kind:</p>
+              <ul className="pl-4">
+                {metrics.notes.punned.map((row) => (
+                  <li key={row.iri} title={row.iri}>
+                    {short(row.iri)} <span className="text-zinc-500">({row.kinds.join(', ')})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Section>
+      )}
+    </div>
+  )
+}

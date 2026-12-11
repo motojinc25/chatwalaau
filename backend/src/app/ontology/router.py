@@ -1369,6 +1369,21 @@ async def shacl_results_page(
         raise HTTPException(status_code=404, detail={"error": "ontology_not_found"}) from exc
 
 
+@router.get("/{ontology_id}/metrics", dependencies=[Depends(verify_api_key)])
+async def ontology_metrics(ontology_id: str) -> dict:
+    """OWL 2 counts of the saved file as stated: entities, axioms, triple buckets (PRP-0280, UDR-0260)."""
+    from app.ontology.metrics import metrics_of
+
+    _require_enabled()
+    _entry_or_404(ontology_id)
+    data = await run_in_threadpool(store.read_ontology_bytes, ontology_id) or b""
+    try:
+        counted = await run_in_threadpool(metrics_of, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**counted, "revision": store.revision_of(data)}
+
+
 @router.get("/{ontology_id}", dependencies=[Depends(verify_api_key)])
 async def get_ontology(ontology_id: str) -> dict:
     """The CTR-0169 v3 statement-complete projection plus the file ``revision``."""
