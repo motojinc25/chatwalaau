@@ -118,7 +118,7 @@ import {
 } from '@/components/OntologyInspector'
 import { NewOntologyIriFields, newOntologyIriReady, OntologyIrisBlock } from '@/components/OntologyIri'
 import { MergeDialog } from '@/components/OntologyMerge'
-import { OntologyMetricsPane } from '@/components/OntologyMetrics'
+import { OntologyMetricsPane, type SearchTimings, SearchTimingsView } from '@/components/OntologyMetrics'
 import { ShapesView } from '@/components/OntologyShapes'
 import { TableImportDialog } from '@/components/OntologyTableImport'
 import {
@@ -508,6 +508,7 @@ type QueryResult =
       /** CTR-0171 v9: one flag per row, true when the row exists only through inference. */
       row_inferred?: boolean[]
       inferred_count?: number
+      timings?: SearchTimings
     }
   | {
       kind: 'construct'
@@ -525,8 +526,16 @@ type QueryResult =
       /** CTR-0171 v9: the same triples as table rows (graph null = the default graph). */
       triples?: { s: Term; p: Term; o: Term; graph: Term | null; inferred: boolean }[]
       triples_truncated?: boolean
+      timings?: SearchTimings
     }
-  | { kind: 'ask'; value: boolean; notices?: QueryNotice[]; entailment?: Entailment; inferred?: boolean }
+  | {
+      kind: 'ask'
+      value: boolean
+      notices?: QueryNotice[]
+      entailment?: Entailment
+      inferred?: boolean
+      timings?: SearchTimings
+    }
   | { kind: 'error'; error: string }
 
 /** The message of an error response: a string `detail`, or `detail.message` (CTR-0171 v9 422). */
@@ -1632,6 +1641,9 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
   const [sparql, setSparql] = useState(DEFAULT_SPARQL)
   const [nlQuestion, setNlQuestion] = useState('')
   const [queryResult, setQueryResult] = useState<QueryResult | null>(null)
+  // PRP-0280 v0.236.1 (UDR-0260 D6): Run of a SPARQL search -> the frame its result is drawn in.
+  const [searchTotalMs, setSearchTotalMs] = useState<number | null>(null)
+  const searchStartRef = useRef<number | null>(null)
   const [queryRunning, setQueryRunning] = useState(false)
   const [nlRunning, setNlRunning] = useState(false)
 
@@ -3226,6 +3238,15 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
     [views, ghostRefs],
   )
 
+  // The total ends in the next frame after the result is committed, so drawing it is included.
+  useEffect(() => {
+    const start = searchStartRef.current
+    if (start === null || !queryResult) return
+    searchStartRef.current = null
+    const frame = requestAnimationFrame(() => setSearchTotalMs(performance.now() - start))
+    return () => cancelAnimationFrame(frame)
+  }, [queryResult])
+
   // "Include imports" (UDR-0189 D5): the switch, else the App Settings default.
   const effectiveIncludeImports = includeImports ?? importsInfo?.include_imports_default ?? true
 
@@ -3252,6 +3273,9 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
 
   const runSparql = useCallback(async () => {
     if (!selectedId || !sparql.trim()) return
+    const startedAt = performance.now()
+    searchStartRef.current = null
+    setSearchTotalMs(null)
     setQueryRunning(true)
     setError(null)
     try {
@@ -3267,6 +3291,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
         applyResult({ kind: 'error', error: errorDetail(body, 'Query failed') })
         return
       }
+      searchStartRef.current = startedAt
       applyResult(body as QueryResult)
     } catch (err) {
       applyResult({ kind: 'error', error: searchFailure(err, 'Query failed') })
@@ -3277,6 +3302,8 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
 
   const runNlQuery = useCallback(async () => {
     if (!selectedId || !nlQuestion.trim()) return
+    searchStartRef.current = null
+    setSearchTotalMs(null)
     setNlRunning(true)
     setError(null)
     try {
@@ -4082,6 +4109,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                     ) : (
                       <SearchPane
                         disabled={!selectedId}
+                        totalMs={searchTotalMs}
                         sparql={sparql}
                         onSparqlChange={setSparql}
                         onRunSparql={() => void runSparql()}
@@ -5641,7 +5669,10 @@ function SearchPane(props: {
   onStop: () => void
   /** Why? on an inferred triples-table row (UDR-0193 D15). */
   onExplain: (row: TripleRow, mode: 'rdfs' | 'owl-rl') => void
+  /** PRP-0280 v0.236.1: Run to drawn result of the last SPARQL search; null for a natural-language one. */
+  totalMs: number | null
 }) {
+  const timings = props.result && props.result.kind !== 'error' ? props.result.timings : undefined
   const current = ENTAILMENT_OPTIONS.find((option) => option.value === props.entailment)
   const running = props.queryRunning || props.nlRunning
   return (
@@ -5766,6 +5797,7 @@ function SearchPane(props: {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-2">
+        {timings && props.totalMs !== null && <SearchTimingsView timings={timings} totalMs={props.totalMs} />}
         <QueryResultView result={props.result} inspector={props.inspector} onExplain={props.onExplain} />
       </div>
     </div>

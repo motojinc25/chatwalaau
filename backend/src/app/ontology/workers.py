@@ -99,22 +99,53 @@ def _op_summary(payload: dict[str, Any], phase: Callable[[str], None]) -> str:
     return nl.cached_schema_summary(graph)
 
 
-def _op_query(payload: dict[str, Any], phase: Callable[[str], None]) -> dict[str, Any]:
-    from app.ontology import entailment, store
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
 
+
+def _op_query(payload: dict[str, Any], phase: Callable[[str], None]) -> dict[str, Any]:
+    """Load, entail, query -- each phase timed, with the cache state and the scale (PRP-0280 v0.236.1)."""
+    from app.ontology import entailment, store
+    from app.ontology import entailment_results as results
+
+    started = time.perf_counter()
     phase("load")
+    hits = store.cache_stats["hits"]
     graph = store.load_store(payload["ontology_id"], payload.get("scope"), payload.get("imports"))
+    loaded = time.perf_counter()
+    cached = store.cache_stats["hits"] > hits
     mode = entailment.parse_mode(payload.get("mode"))
+    state, inferred = "none", 0
     if mode != entailment.SIMPLE:
         phase("entailment")
-        store.ensure_entailment(graph, mode, compute=payload.get("compute", True))
+        if mode in graph.entailments:
+            state = "cached"
+        elif results.lookup(graph.key, mode) is not None:
+            state = "stored"
+        else:
+            state = "computed"
+        inferred = store.ensure_entailment(graph, mode, compute=payload.get("compute", True))
+    entailed = time.perf_counter()
     phase("query")
-    return store.execute_query(
+    answer = store.execute_query(
         graph,
         payload["sparql"],
         max_construct_triples=int(payload.get("max_construct_triples") or 0),
         entailment=mode,
     )
+    finished = time.perf_counter()
+    answer["timings"] = {
+        "load_ms": _ms(loaded - started),
+        "entailment_ms": _ms(entailed - loaded),
+        # pyoxigraph evaluates while the results are read, so execution and formatting are one phase.
+        "query_ms": _ms(finished - entailed),
+        "work_ms": _ms(finished - started),
+        "graph": "cached" if cached else "loaded",
+        "entailment": state,
+        "stated_quads": len(graph.store),
+        "inferred": inferred,
+    }
+    return answer
 
 
 def _op_explain(payload: dict[str, Any], phase: Callable[[str], None]) -> dict[str, Any]:
@@ -449,8 +480,14 @@ async def query(
     max_construct_triples: int = 0,
     is_gone: Callable[[], Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
-    """One search: wait for the stored entailment when needed, then query (UDR-0193 D9)."""
+    """One search: wait for the stored entailment when needed, then query (UDR-0193 D9).
+
+    PRP-0280 v0.236.1 (UDR-0260 D6): the answer carries ``timings`` -- the worker's phases plus the wait for a
+    stored entailment, the queue and transfer time, and the server total.
+    """
+    started = time.perf_counter()
     compute = await _entailment_ready(ontology_id, scope, imports, mode, budget)
+    waited = time.perf_counter()
     payload = {
         "ontology_id": ontology_id,
         "scope": scope,
@@ -460,7 +497,15 @@ async def query(
         "compute": compute,
         "max_construct_triples": max_construct_triples,
     }
-    return await run("query", payload, budget=budget, is_gone=is_gone)
+    answer = await run("query", payload, budget=budget, is_gone=is_gone)
+    finished = time.perf_counter()
+    timings = answer.get("timings") if isinstance(answer, dict) else None
+    if isinstance(timings, dict):
+        work = timings.pop("work_ms", 0.0)
+        timings["wait_ms"] = _ms(waited - started)
+        timings["queue_ms"] = max(0.0, round(_ms(finished - waited) - work, 1))
+        timings["server_ms"] = _ms(finished - started)
+    return answer
 
 
 async def summary(

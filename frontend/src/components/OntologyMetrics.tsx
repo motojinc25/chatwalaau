@@ -310,3 +310,68 @@ export function OntologyMetricsPane(props: {
     </div>
   )
 }
+
+/** CTR-0171 v18: the phases of one search, timed on the server (PRP-0280 v0.236.1, UDR-0260 D6). */
+export interface SearchTimings {
+  server_ms: number
+  wait_ms: number
+  queue_ms: number
+  load_ms: number
+  entailment_ms: number
+  query_ms: number
+  graph: 'cached' | 'loaded'
+  entailment: 'none' | 'cached' | 'stored' | 'computed'
+  stated_quads: number
+  inferred: number
+}
+
+const ENTAILMENT_STATE: Record<SearchTimings['entailment'], string> = {
+  none: 'none',
+  cached: 'reused from memory',
+  stored: 'loaded from the stored result',
+  computed: 'computed now',
+}
+
+export function formatMs(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`
+}
+
+/**
+ * The timing of a SPARQL search: the total from Run to the drawn result (measured here), the server's
+ * phases, the cache state and the size searched (the answer's size is shown with the result). Collapsed to one
+ * line until opened.
+ */
+export function SearchTimingsView(props: { timings: SearchTimings; totalMs: number }) {
+  const t = props.timings
+  const rest = Math.max(0, props.totalMs - t.server_ms)
+  // A list, not a <table>: the result below is the pane's table (and what other checks look for).
+  const row = (label: string, ms: number, note?: string, indent = true, strong = false) => (
+    <div className={`flex justify-between border-t py-0.5 ${strong ? 'font-semibold' : ''}`}>
+      <dt className={indent ? 'pl-4' : ''}>
+        {label}
+        {note && <span className="text-zinc-500"> ({note})</span>}
+      </dt>
+      <dd className="tabular-nums">{formatMs(ms)}</dd>
+    </div>
+  )
+  return (
+    <details data-testid="search-timings" className="mb-2 rounded border px-2 py-1 text-[11px]">
+      <summary className="cursor-pointer text-zinc-600">
+        Timing: {formatMs(props.totalMs)} total · server {formatMs(t.server_ms)}
+      </summary>
+      <dl aria-label="Search timing" className="mt-1 px-2">
+        {row('Total (Run to drawn result)', props.totalMs, undefined, false, true)}
+        {row('Server', t.server_ms, undefined, false)}
+        {t.wait_ms > 0 && row('Waiting for the stored entailment', t.wait_ms)}
+        {row('Queue and transfer', t.queue_ms)}
+        {row('Load', t.load_ms, t.graph === 'cached' ? 'cached' : 'loaded now')}
+        {row('Entailment', t.entailment_ms, ENTAILMENT_STATE[t.entailment])}
+        {row('Query', t.query_ms, 'including result formatting')}
+        {row('Network and render', rest, undefined, false)}
+      </dl>
+      <p className="mt-1 text-zinc-500">
+        Searched {t.stated_quads} stated quads{t.inferred > 0 ? ` and ${t.inferred} inferred statements` : ''}.
+      </p>
+    </details>
+  )
+}
