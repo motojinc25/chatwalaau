@@ -2425,6 +2425,18 @@ export function importedIndex(info: ImportsInfo | null | undefined): ImportedInd
   return { byIri, declared: new Set(byIri.keys()), classes, properties, sources }
 }
 
+/**
+ * Where an IRI shown as a link leads (PRP-0280 Amendment B, UDR-0188 amended): a resource of this file, a term of
+ * an imported ontology of the catalog, or an external term that is only referenced (nothing to open).
+ */
+export type TermReach = 'local' | 'imported' | 'external'
+
+export function termReach(model: OntologyModel, value: string, imported?: ImportedIndex | null): TermReach {
+  if (findResource(model, termKey({ type: 'iri', value }))) return 'local'
+  if (imported?.byIri.has(value)) return 'imported'
+  return 'external'
+}
+
 /** The source ontology's name of an imported term (empty when it is not imported). */
 export function importedSourceName(imported: ImportedIndex, value: string): string {
   const resource = imported.byIri.get(value)

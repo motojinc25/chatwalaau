@@ -121,6 +121,7 @@ import { MergeDialog } from '@/components/OntologyMerge'
 import { OntologyMetricsPane, type SearchTimings, SearchTimingsView } from '@/components/OntologyMetrics'
 import { ShapesView } from '@/components/OntologyShapes'
 import { TableImportDialog } from '@/components/OntologyTableImport'
+import { TermChip } from '@/components/OntologyTermChip'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -243,7 +244,9 @@ import {
   setPosition,
   subclassEdges,
   type Term,
+  type TermReach,
   termKey,
+  termReach,
   toPayload,
   undeclaredClasses,
   type VocabularyStyle,
@@ -2708,12 +2711,20 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
     (term: Term) => {
       const key = termKey(term)
       const resource = findResource(model, key)
-      if (!resource) return
+      if (!resource) {
+        // An imported term opens its read-only Detail; an external one is not a link (PRP-0280 Amendment B).
+        if (term.type === 'iri' && imported.byIri.has(term.value)) selectResource(key)
+        return
+      }
       if (resource.role === 'entity' || relEdges.some((e) => termKey(iriTerm(e.iri)) === key)) changeView('schema')
       else if (effectiveView === 'shapes') changeView('data')
       selectResource(key)
     },
-    [model, relEdges, changeView, selectResource, effectiveView],
+    [model, relEdges, changeView, selectResource, effectiveView, imported],
+  )
+  const reachOfTerm = useCallback(
+    (term: Term): TermReach => (term.type === 'iri' ? termReach(model, term.value, imported) : 'local'),
+    [model, imported],
   )
 
   // ---- The Inferred switch (PRP-0211, UDR-0193 D17-D20) ----
@@ -4070,6 +4081,7 @@ export function OntologyManager({ open, onOpenChange }: { open: boolean; onOpenC
                         prefixes={model.document.prefixes}
                         readOnly={!selectedId}
                         onSelect={selectFindingSubject}
+                        reachOf={reachOfTerm}
                         onDeclare={requestDeclare}
                         onDeclareAll={(namespace, classes) => setDeclareAll({ namespace, classes })}
                         onRemoveEdge={(edge: CheckEdge) => updateModel((prev) => removeCheckEdge(prev, edge))}
@@ -5276,6 +5288,8 @@ function HierarchyLinks(props: {
   iris: string[]
   entityLabel: (iri: string) => string
   onSelect: (iri: string) => void
+  /** Where each IRI leads: an external superclass is text with Copy IRI, not a link (PRP-0280 Amendment B). */
+  reach: (iri: string) => TermReach
 }) {
   if (props.iris.length === 0) return null
   return (
@@ -5283,14 +5297,14 @@ function HierarchyLinks(props: {
       <span className={fieldLabel}>{props.label}</span>
       <div className="flex flex-wrap gap-1">
         {props.iris.map((value) => (
-          <button
+          <TermChip
             key={value}
-            type="button"
+            value={value}
+            label={props.entityLabel(value)}
+            reach={props.reach(value)}
             className="max-w-full truncate rounded border px-1.5 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50"
-            title={value}
-            onClick={() => props.onSelect(value)}>
-            {props.entityLabel(value)}
-          </button>
+            onSelect={() => props.onSelect(value)}
+          />
         ))}
       </div>
     </div>
@@ -5488,12 +5502,14 @@ function DetailPane(props: {
           iris={hierarchy.supers}
           entityLabel={props.entityLabel}
           onSelect={(value) => props.onSelectResource(termKey(iriTerm(value)))}
+          reach={(value) => termReach(model, value, inspector.imported)}
         />
         <HierarchyLinks
           label="Subclasses"
           iris={hierarchy.subs}
           entityLabel={props.entityLabel}
           onSelect={(value) => props.onSelectResource(termKey(iriTerm(value)))}
+          reach={(value) => termReach(model, value, inspector.imported)}
         />
         {incident.length > 0 && (
           <div>
@@ -5563,6 +5579,7 @@ function DetailPane(props: {
           iris={[...new Set(iriObjects(resource, RDFS_SUB_PROPERTY_OF))].sort()}
           entityLabel={(v) => localName(v)}
           onSelect={(v) => props.onSelectResource(termKey(iriTerm(v)))}
+          reach={(v) => termReach(model, v, inspector.imported)}
         />
         <div>
           <label htmlFor="rel-label" className={fieldLabel}>

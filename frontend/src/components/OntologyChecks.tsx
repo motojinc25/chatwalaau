@@ -11,6 +11,7 @@
 import { ChevronRight, Eye, EyeOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { fieldLabel } from '@/components/OntologyInspector'
+import { TermChip } from '@/components/OntologyTermChip'
 import { Button } from '@/components/ui/button'
 import {
   CHECKS,
@@ -20,6 +21,7 @@ import {
   type Finding,
   type PrefixDecl,
   type Term,
+  type TermReach,
   termKey,
 } from '@/lib/ontologyModel'
 import { cn } from '@/lib/utils'
@@ -85,6 +87,8 @@ export function OntologyChecksPane(props: {
   prefixes: PrefixDecl[]
   readOnly: boolean
   onSelect: (term: Term) => void
+  /** Where a subject leads; an external one is shown as text, not a link (PRP-0280 Amendment B). */
+  reachOf: (term: Term) => TermReach
   onDeclare: (finding: Finding) => void
   onDeclareAll: (namespace: string, classes: string[]) => void
   onRemoveEdge: (edge: CheckEdge) => void
@@ -148,6 +152,8 @@ function CheckGroup(props: {
   prefixes: PrefixDecl[]
   readOnly: boolean
   onSelect: (term: Term) => void
+  /** Where a subject leads; an external one is shown as text, not a link (PRP-0280 Amendment B). */
+  reachOf: (term: Term) => TermReach
   onDeclare: (finding: Finding) => void
   onDeclareAll: (namespace: string, classes: string[]) => void
   onRemoveEdge: (edge: CheckEdge) => void
@@ -220,6 +226,8 @@ function FindingRow(props: {
   prefixes: PrefixDecl[]
   readOnly: boolean
   onSelect: (term: Term) => void
+  /** Where a subject leads; an external one is shown as text, not a link (PRP-0280 Amendment B). */
+  reachOf: (term: Term) => TermReach
   onDeclare: (finding: Finding) => void
   onRemoveEdge: (edge: CheckEdge) => void
   /** Import findings: open the Imports dialog for this import IRI (PRP-0207 / UDR-0189 D7). */
@@ -249,14 +257,14 @@ function FindingRow(props: {
           </span>
         )}
         {f.subjects.map((term, i) => (
-          <button
+          <TermChip
             key={termKey(term)}
-            type="button"
+            value={term.type === 'iri' ? term.value : termKey(term)}
+            label={i === 1 && f.code === 'undeclared_class' ? `used by ${name(term)}` : name(term)}
+            reach={props.reachOf(term)}
             className="max-w-[180px] truncate rounded bg-zinc-100 px-1 text-[10px] text-blue-700 hover:underline"
-            title={termKey(term)}
-            onClick={() => props.onSelect(term)}>
-            {i === 1 && f.code === 'undeclared_class' ? `used by ${name(term)}` : name(term)}
-          </button>
+            onSelect={() => props.onSelect(term)}
+          />
         ))}
         {f.shacl && f.shacl.more > 0 && (
           <button
