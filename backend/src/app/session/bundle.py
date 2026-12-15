@@ -43,6 +43,7 @@ import zipfile
 from app.core.config import settings
 from app.core.version import get_app_version
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
+from app.session import versions
 from app.session.storage import (
     create_session_json,
     ensure_session_defaults,
@@ -217,6 +218,12 @@ def import_bundle(zip_bytes: bytes) -> dict[str, Any]:
         _validate_manifest(manifest)
         session_data = _read_json_entry(archive, SESSION_NAME)
         _validate_session_schema(session_data)
+        # Versions of the conversation (PRP-0282, UDR-0262 D8): a malformed record is dropped, the shown
+        # conversation is still imported.
+        version_warning = None
+        if not versions.is_well_formed(session_data):
+            session_data.pop("versions", None)
+            version_warning = "The other versions of this chat were malformed and were not imported."
 
         # Classify every upload BEFORE writing anything. Allowed media and the
         # recognized paint sidecar are carried; any other / oversized / malformed
@@ -226,7 +233,7 @@ def import_bundle(zip_bytes: bytes) -> dict[str, Any]:
         # violations (bad zip, zip-slip, zip-bomb, bad manifest / session schema,
         # oversize bundle) still hard-fail above.
         validated_uploads: list[tuple[str, bytes]] = []
-        warnings: list[str] = []
+        warnings: list[str] = [version_warning] if version_warning else []
         for name in upload_entries:
             payload = archive.read(name)
             basename = name[len(UPLOADS_PREFIX) :]
@@ -431,6 +438,7 @@ def _build_imported_session(session_data: dict[str, Any], old_thread_id: str, ne
     messages = data.get("messages", [])
     data["message_count"] = len(messages)
     data["image_count"] = _count_images(messages)
+    versions.prune(data)
     # Mark provenance so the chat is recognizably an import (non-breaking extra).
     data["source"] = "import"
     return data

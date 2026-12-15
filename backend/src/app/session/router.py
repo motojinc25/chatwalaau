@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.auth import Identity, roles, verify_api_key
 from app.core.config import settings
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import index_store, translation
+from app.session import index_store, translation, versions
 from app.session.bundle import BundleValidationError, import_bundle, write_export_bundle
 from app.session.storage import (
     DEFAULT_FOLDER_COLOR,
@@ -613,9 +613,9 @@ async def search_sessions(q: str = "") -> list[dict[str, Any]]:
         if lower_q in title.lower():
             snippet = title[:120]
 
-        # Search in message contents
+        # Search in message contents, in every version (PRP-0282, UDR-0262 D8)
         if not snippet:
-            for msg in data.get("messages", []):
+            for msg in versions.all_messages(data):
                 for c in msg.get("contents", []):
                     if not isinstance(c, dict):
                         continue
@@ -687,8 +687,13 @@ async def import_session(file: UploadFile, identity: Identity = Depends(verify_a
 
 @router.get("/{thread_id}", dependencies=[Depends(verify_api_key)])
 async def get_session(thread_id: str) -> dict[str, Any]:
-    """Get a session with its messages."""
-    return _read_session_or_404(thread_id)
+    """Get a session with its messages, and the version points of the shown conversation (UDR-0262 D7)."""
+    return _with_version_points(_read_session_or_404(thread_id))
+
+
+def _with_version_points(data: dict[str, Any]) -> dict[str, Any]:
+    """The record as GET returns it: ``version_points`` is computed for the reader, never stored (UDR-0262 D7)."""
+    return {**data, "version_points": versions.version_points(data)}
 
 
 #: Prefix of the export temp files in the system temp directory (PRP-0259, UDR-0240 D3).
@@ -999,6 +1004,7 @@ async def save_messages(
         data["message_count"] = len(existing)
         data["image_count"] = _count_images(existing)
         # Here and not in truncate: an assistant edit truncates and saves the same id again.
+        versions.prune(data)
         translation.prune(data)
         if not data.get("title"):
             for m in fresh:
@@ -1132,6 +1138,8 @@ async def truncate_session(thread_id: str, body: TruncateRequest) -> dict[str, A
         data["message_count"] = len(data["messages"])
         data["image_count"] = _count_images(data["messages"])
         data["updated_at"] = datetime.now(UTC).isoformat()
+        # A point whose parent went with the cut goes too (UDR-0262 D9).
+        versions.prune(data)
         logger.info("Truncated session %s from index %d", thread_id, body.delete_from)
         return True
 
@@ -1166,11 +1174,14 @@ async def delete_message(thread_id: str, index: int, expected_id: str | None = N
             stored_id = messages[index].get("message_id")
             if stored_id and stored_id != expected_id:
                 raise _history_changed()
+        # Versions that part after this message now part after the one before it (UDR-0262 D9).
+        versions.before_delete(data, index)
         messages.pop(index)
         data["messages"] = messages
         data["message_count"] = len(messages)
         data["image_count"] = _count_images(messages)
         data["updated_at"] = datetime.now(UTC).isoformat()
+        versions.prune(data)
         translation.prune(data)
         return True
 
@@ -1309,6 +1320,7 @@ async def replace_turn(thread_id: str, index: int, body: ReplaceTurnRequest) -> 
         data["message_count"] = len(data["messages"])
         data["image_count"] = _count_images(data["messages"])
         data["updated_at"] = datetime.now(UTC).isoformat()
+        versions.prune(data)
         translation.prune(data)
         return True
 
@@ -1321,6 +1333,95 @@ async def replace_turn(thread_id: str, index: int, body: ReplaceTurnRequest) -> 
     # The model's own copy of the conversation no longer matches (UDR-0119 D11).
     await _reset_harness_conversation(thread_id, reason="question_edited")
     return {"status": "replaced", "thread_id": thread_id, "message_count": data.get("message_count", 0)}
+
+
+class CreateVersionRequest(BaseModel):
+    """Make a new version at a question or an answer (PRP-0282, CTR-0015 v10, UDR-0262 D2)."""
+
+    # The SPA position of the first message of the new version: the edited question or the regenerated answer.
+    index: int = Field(..., ge=0)
+    # The message before it as the tab holds it (None at the start of the chat).
+    previous_id: str | None = Field(None, max_length=200)
+    # The tab's messages from ``index`` on: a stored one the tab has not seen refuses the request (UDR-0226 D6).
+    known_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=100_000)
+
+
+class SelectVersionRequest(BaseModel):
+    """Make one version of a point current (PRP-0282, CTR-0015 v10, UDR-0262 D4)."""
+
+    parent_id: str = Field(..., max_length=200)  # "" = the start of the chat
+    version_id: str = Field(..., min_length=1, max_length=200)
+    # The tab's messages after the parent.
+    known_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=100_000)
+
+
+@router.post("/{thread_id}/versions", dependencies=[Depends(_owned)])
+async def create_version(thread_id: str, body: CreateVersionRequest) -> dict[str, Any]:
+    """Keep the conversation from a question or an answer on as a version and start a new, empty one (UDR-0262 D2).
+
+    One locked write: the stored messages from the point to the end become a version that is not current, an empty
+    version becomes current and ``messages`` ends at the point. The SPA then runs as usual and the turn is appended
+    by ``POST /messages``. 409 history_changed on a stale list, 409 discussion_active during a discussion.
+    """
+    point: dict[str, Any] | None = None
+
+    def make(data: dict[str, Any]) -> bool:
+        nonlocal point
+        _refuse_open_discussion(data)
+        try:
+            point = versions.create(data, body.index, body.previous_id, body.known_ids)
+        except versions.VersionConflict as exc:
+            raise _history_changed() from exc
+        if point is None:
+            return False
+        data["message_count"] = len(data["messages"])
+        data["image_count"] = _count_images(data["messages"])
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    data = _update_session_or_error(thread_id, make)
+    # The run that follows starts from the point (UDR-0119 D11): unconditional, like a rewind.
+    await _reset_harness_conversation(thread_id, reason="version_created")
+    if point is not None:
+        logger.info("Made version %d of %d in session %s", point["current"] + 1, len(point["ids"]), thread_id)
+    return {
+        "status": "created" if point is not None else "unchanged",
+        "thread_id": thread_id,
+        "message_count": data.get("message_count", 0),
+        "point": point,
+    }
+
+
+@router.post("/{thread_id}/versions/select", dependencies=[Depends(_owned)])
+async def select_version(thread_id: str, body: SelectVersionRequest) -> dict[str, Any]:
+    """Make any version of a point current, older or newer (UDR-0262 D4); returns the session as GET does.
+
+    One locked write: the current version goes back beside the conversation (an empty one is removed) and the chosen
+    version's messages follow the parent. 409 history_changed for an unknown point or version or a stale list,
+    409 discussion_active during a discussion.
+    """
+    changed = False
+
+    def choose(data: dict[str, Any]) -> bool:
+        nonlocal changed
+        _refuse_open_discussion(data)
+        try:
+            changed = versions.select(data, body.parent_id, body.version_id, body.known_ids)
+        except versions.VersionConflict as exc:
+            raise _history_changed() from exc
+        if not changed:
+            return False
+        data["message_count"] = len(data["messages"])
+        data["image_count"] = _count_images(data["messages"])
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    data = _update_session_or_error(thread_id, choose)
+    if changed:
+        logger.info("Selected version %s in session %s", body.version_id, thread_id)
+        # The model continues the version that is shown now (UDR-0262 D5, UDR-0119 D11).
+        await _reset_harness_conversation(thread_id, reason="version_selected")
+    return _with_version_points(data)
 
 
 class ForkRequest(BaseModel):

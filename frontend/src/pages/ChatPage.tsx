@@ -63,6 +63,7 @@ export function ChatPage() {
     sessions,
     folders,
     initialMessages,
+    initialVersionPoints,
     isSwitching,
     openingLink,
     cancelLinkLoad,
@@ -478,6 +479,7 @@ export function ChatPage() {
                 key={effectiveThreadId}
                 threadId={effectiveThreadId}
                 initialMessages={temp.isTemporary ? [] : initialMessages}
+                initialVersionPoints={temp.isTemporary ? undefined : initialVersionPoints}
                 onStreamComplete={handleStreamComplete}
                 onSessionCreated={handleSessionCreated}
                 initFolderId={temp.isTemporary ? null : pendingFolderId}

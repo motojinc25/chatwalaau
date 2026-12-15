@@ -20,6 +20,7 @@ import re
 import secrets
 from typing import TYPE_CHECKING, Any
 
+from app.session import versions
 from app.usage.ledger import append_helper_usage
 
 if TYPE_CHECKING:
@@ -125,10 +126,10 @@ def kept_translations(data: dict[str, Any], messages: list[Any]) -> dict[str, An
 
 
 def prune(data: dict[str, Any]) -> None:
-    """Drop the translations of answers that are no longer in the chat (UDR-0254 D6)."""
+    """Drop the translations of answers that are in no version of the chat any more (UDR-0254 D6, UDR-0262 D6)."""
     if "translations" not in data:
         return
-    kept = kept_translations(data, data.get("messages") or [])
+    kept = kept_translations(data, list(versions.all_messages(data)))
     if kept:
         data["translations"] = kept
     else:
@@ -136,8 +137,8 @@ def prune(data: dict[str, Any]) -> None:
 
 
 def searchable_texts(data: dict[str, Any]) -> list[str]:
-    """Translated texts of the answers still in the chat, for the chat search."""
-    kept = kept_translations(data, data.get("messages") or [])
+    """Translated texts of the answers still in the chat, in every version (UDR-0262 D8), for the chat search."""
+    kept = kept_translations(data, list(versions.all_messages(data)))
     return [page["text"] for message_id in kept for page in pages_of(data, message_id)]
 
 

@@ -27,6 +27,7 @@ import { OPEN_RUN_TARGET_PICKER_EVENT } from '@/components/RunTargetSheet'
 import { ScrollToBottomButton } from '@/components/ScrollToBottomButton'
 import { PromptTemplatesModal } from '@/components/templates/PromptTemplatesModal'
 import { SaveAsTemplateDialog } from '@/components/templates/SaveAsTemplateDialog'
+import { VersionSwitch } from '@/components/VersionSwitch'
 import { EMPTY_WORKFLOW_RUN, reduceWorkflowEvent, type WorkflowRunState } from '@/components/WorkflowProgressPanel'
 import { WorkflowRunCanvas } from '@/components/WorkflowRunCanvas'
 import { useActiveModel } from '@/hooks/useActiveModel'
@@ -55,7 +56,7 @@ import { type EntryId, isEntryVisible, useChatSurfaceTier } from '@/lib/narrowSu
 import { entryAllowedForRole } from '@/lib/roleEntries'
 import { getHarnessRunTarget, getWorkflowRunTarget, RUN_TARGET_CHANGED_EVENT } from '@/lib/runTarget'
 import { cn } from '@/lib/utils'
-import type { ChatMessage, ImageRef, PersistedWorkflowRun, UsageInfo } from '@/types/chat'
+import type { ChatMessage, ImageRef, PersistedWorkflowRun, UsageInfo, VersionPoint } from '@/types/chat'
 
 // Lazy-loaded so the fabric.js bundle is fetched only when the Paint editor is
 // first opened (CTR-0160, UDR-0078 D1). lazyWithReload recovers from a stale
@@ -67,6 +68,8 @@ interface ChatPanelProps {
   className?: string
   threadId: string
   initialMessages?: ChatMessage[]
+  /** The loaded chat's version points (PRP-0282, UDR-0262 D7). */
+  initialVersionPoints?: VersionPoint[]
   onStreamComplete?: () => void
   /** New-session created (PRP-0077, CTR-0016): show it in the sidebar immediately. */
   onSessionCreated?: (info: { threadId: string; title: string; folderId: string | null }) => void
@@ -127,6 +130,7 @@ export function ChatPanel({
   className,
   threadId,
   initialMessages,
+  initialVersionPoints,
   onStreamComplete,
   onSessionCreated,
   initFolderId,
@@ -273,7 +277,8 @@ export function ChatPanel({
   const {
     messages,
     isLoading,
-    replacingId,
+    versionPoints,
+    selectVersion,
     saveRetry,
     sendMessage,
     runDirectTurn,
@@ -291,6 +296,7 @@ export function ChatPanel({
   } = useChat({
     threadId,
     initialMessages,
+    initialVersionPoints,
     onStreamComplete,
     onSessionCreated,
     initFolderId,
@@ -355,18 +361,17 @@ export function ChatPanel({
     (discussion.streaming || discussion.latest?.status === 'running' || discussion.latest?.status === 'summarizing')
   const discussionWaiting = discussionDrives && discussion.waiting
   // PRP-0235 (UDR-0218 D5): the speaker-selection trace sits before each round's first message.
-  // PRP-0279 (CTR-0018 v5): how many turns follow each question, so saving an edit can ask first.
-  const laterTurns = useMemo(() => {
-    const counts: number[] = new Array(messages.length).fill(0)
-    let after = 0
-    for (let i = messages.length - 1; i >= 0; i--) {
-      counts[i] = after
-      if (messages[i].role === 'user') after += 1
+  // PRP-0282 (CTR-0018 v6, UDR-0262 D7): a Versions bar under the first message of each shown version; a version
+  // that is still empty has its bar at the end of the chat.
+  const versionBars = useMemo(() => {
+    const byAnchor = new Map<string, VersionPoint>()
+    let atEnd: VersionPoint | null = null
+    for (const point of versionPoints) {
+      if (point.anchorId === null) atEnd = point
+      else byAnchor.set(point.anchorId, point)
     }
-    return counts
-  }, [messages])
-  // Replacing one answer runs the Prompt agent only (UDR-0259 D2).
-  const canReplaceTurn = !selectedWorkflowId && !selectedHarnessId
+    return { byAnchor, atEnd }
+  }, [versionPoints])
 
   const selectionTraces = useMemo(() => {
     const rows = new Map<string, ReactNode>()
@@ -991,15 +996,12 @@ export function ChatPanel({
                   <ChatMessageItem
                     message={msg}
                     messageIndex={i}
-                    // A replaced turn streams its answer above the later turns (PRP-0279).
-                    isLoading={isLoading && (replacingId ? msg.id === replacingId : i === messages.length - 1)}
+                    isLoading={isLoading && i === messages.length - 1}
                     // TTS is withdrawn while Live speaks (CTR-0040, PRP-0188).
                     tts={liveActive ? undefined : tts}
                     // A discussion message belongs to its run: no edit, regenerate or delete
                     // (CTR-0276, PRP-0232 2.7).
                     onEditUser={msg.discussion ? undefined : editUserMessage}
-                    laterTurns={msg.role === 'user' ? laterTurns[i] : 0}
-                    canReplaceTurn={canReplaceTurn}
                     onRetryTurn={handleRetryTurn}
                     onRetryLostTurn={handleRetryLostTurn}
                     onEditAssistant={msg.discussion ? undefined : editAssistantMessage}
@@ -1035,10 +1037,24 @@ export function ChatPanel({
                             : undefined
                     }
                   />
+                  {versionBars.byAnchor.has(msg.id) && !msg.discussion && (
+                    <VersionSwitch
+                      point={versionBars.byAnchor.get(msg.id) as VersionPoint}
+                      disabled={isLoading || !!saveRetry || discussionPhaseRunning}
+                      onSelect={selectVersion}
+                    />
+                  )}
                   {codeMapRows.get(msg.id)}
                 </Fragment>
               )
             })}
+            {versionBars.atEnd && (
+              <VersionSwitch
+                point={versionBars.atEnd}
+                disabled={isLoading || !!saveRetry || discussionPhaseRunning}
+                onSelect={selectVersion}
+              />
+            )}
             {/* CTR-0092 bottom spacer: keeps the final message visible above the floating ChatInput. */}
             <div aria-hidden="true" style={{ height: bottomSpacerHeightPx }} />
           </div>

@@ -229,6 +229,19 @@ export interface McpAppEvent {
  */
 export type LostReplyRetry = 'send' | 'regenerate' | null
 
+/**
+ * A point where versions of the conversation part (CTR-0015 v10, PRP-0282, UDR-0262 D7). `parentId` is the stored
+ * message before the point (`''` = the start of the chat); `ids` are the version ids in creation order and `current`
+ * is the index of the one shown. `anchorId` is the first message of the shown version, under which the Versions bar
+ * sits; null when that version is empty (the bar sits at the end of the chat).
+ */
+export interface VersionPoint {
+  parentId: string
+  anchorId: string | null
+  ids: string[]
+  current: number
+}
+
 /** A stored translation of an answer (CTR-0295, PRP-0274): shown only, never model context. */
 export interface AnswerTranslation {
   id: string

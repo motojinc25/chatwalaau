@@ -608,7 +608,7 @@ wheels = [
 
 [[package]]
 name = "chatwalaau"
-version = "0.237.0"
+version = "0.238.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-framework-ag-ui" },

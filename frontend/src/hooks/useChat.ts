@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LiveDelegationEvent } from '@/hooks/useLiveVoice'
-import { fetchSessionMessages } from '@/hooks/useSession'
+import { convertMafMessages, fetchSessionMessages, parseVersionPoints } from '@/hooks/useSession'
 import { finalizeHarnessProgress, parseHarnessProgress } from '@/lib/harnessProgress'
 import { takeViewModelContext } from '@/lib/mcp-app-host'
 import type {
@@ -13,6 +13,7 @@ import type {
   PersistedWorkflowRun,
   ToolCall,
   UsageInfo,
+  VersionPoint,
 } from '@/types/chat'
 
 /** Shown on a delegation marker still pending when Live ended (step 3). */
@@ -112,6 +113,8 @@ export type WorkflowStreamEvent =
 interface UseChatOptions {
   threadId?: string
   initialMessages?: ChatMessage[]
+  /** The loaded chat's version points (PRP-0282, UDR-0262 D7). */
+  initialVersionPoints?: VersionPoint[]
   onStreamComplete?: () => void
   /**
    * Fired right after a NEW session is created server-side (the init call
@@ -272,42 +275,33 @@ const HISTORY_CHANGED_MESSAGE =
   'This chat changed in another tab or window, so nothing was removed. The latest chat is now shown. Please try again.'
 
 /**
- * A rewind says what this tab holds, so the server can refuse one that would remove a turn this
- * tab has never seen (PRP-0245, UDR-0226 D6).
+ * A new version says what this tab holds, so the server can refuse one computed from a list that
+ * no longer matches the chat (PRP-0282, UDR-0262 D2; the check of UDR-0226 D6).
  */
-/**
- * Replace one turn in place (PRP-0279, UDR-0259): the question at `index` and its answer are run
- * again with the history before the question only, and saved over the old turn. The later turns
- * (`after`) stay where they are.
- */
-interface ReplaceTurn {
-  index: number
-  questionId: string
-  answerId?: string
-  /** The ids this tab holds for the turn, the question first (CTR-0015 v9 `expected_ids`). */
-  expectedIds: string[]
-  after: ChatMessage[]
-  /** The list before the edit, put back when the run never started. */
-  original: ChatMessage[]
-}
-
-/** Edit outcome chosen in the question dialog (CTR-0018 v5). */
-export type QuestionEditMode = 'rewind' | 'replace'
-
-function rewindBody(current: ChatMessage[], idx: number) {
+function versionBody(current: ChatMessage[], idx: number) {
   return {
-    after_index: idx > 0 ? idx - 1 : 0,
-    delete_from: idx,
+    index: idx,
     previous_id: idx > 0 ? current[idx - 1].id : null,
     known_ids: current.slice(idx).map((m) => m.id),
   }
 }
 
+/** The CTR-0015 v10 `point` of a new version: its first message is not on screen yet. */
+function parseNewPoint(raw: unknown): VersionPoint | null {
+  if (!raw || typeof raw !== 'object') return null
+  const [point] = parseVersionPoints([{ ...(raw as Record<string, unknown>), anchor_id: null }])
+  return point ?? null
+}
+
 export function useChat(options?: UseChatOptions) {
   const [messages, setMessages] = useState<ChatMessage[]>(options?.initialMessages ?? [])
   const [isLoading, setIsLoading] = useState(false)
-  // The answer being re-generated in place by a replaced turn (PRP-0279): not the last message.
-  const [replacingId, setReplacingId] = useState<string | null>(null)
+  // Where versions of the conversation part (PRP-0282, UDR-0262 D7): the Versions bars.
+  const [versionPoints, setVersionPoints] = useState<VersionPoint[]>(options?.initialVersionPoints ?? [])
+  const versionPointsRef = useRef<VersionPoint[]>(versionPoints)
+  useEffect(() => {
+    versionPointsRef.current = versionPoints
+  }, [versionPoints])
   const abortRef = useRef<AbortController | null>(null)
   const threadIdRef = useRef(options?.threadId ?? crypto.randomUUID())
   const onStreamCompleteRef = useRef(options?.onStreamComplete)
@@ -339,10 +333,17 @@ export function useChat(options?: UseChatOptions) {
   // ThreadId changes cause ChatPanel remount via key prop, so this only handles
   // the case where initialMessages arrive after mount (e.g., /chat?session=xxx).
   useEffect(() => {
-    if (options?.initialMessages && options.initialMessages.length > 0) {
-      setMessages((prev) => (prev.length === 0 ? (options.initialMessages ?? []) : prev))
+    const initialPoints = options?.initialVersionPoints ?? []
+    // A chat whose shown version is still empty (its first question was edited and the run saved nothing) has no
+    // messages but a point: its Versions bar must still show (PRP-0282).
+    if (options?.initialMessages && (options.initialMessages.length > 0 || initialPoints.length > 0)) {
+      setMessages((prev) => {
+        if (prev.length > 0) return prev
+        setVersionPoints(initialPoints)
+        return options.initialMessages ?? []
+      })
     }
-  }, [options?.initialMessages])
+  }, [options?.initialMessages, options?.initialVersionPoints])
 
   useEffect(() => {
     onStreamCompleteRef.current = options?.onStreamComplete
@@ -407,69 +408,49 @@ export function useChat(options?: UseChatOptions) {
    * Persist a finished turn. Retries a 5xx / network failure with SAVE_RETRY_DELAYS_MS;
    * a 4xx is final. Always reports completion so the session list refreshes.
    */
-  const persistTurn = useCallback(
-    async (
-      threadId: string,
-      saveMessages: Record<string, unknown>[],
-      replace?: { index: number; expectedIds: string[] },
-    ) => {
-      // The pending folder rides along only while it is pending (PRP-0196): it matters
-      // when this save creates the record because the init call failed; an append to an
-      // existing record ignores it server-side (UDR-0178 D6).
-      const folderId = initFolderIdRef.current
-      // PRP-0279 (CTR-0015 v9, UDR-0259 D4): a replaced turn is saved over the old one in one write.
-      // The PUT is idempotent for the same body, so it is retried like the append.
-      const body = replace
-        ? JSON.stringify({ expected_ids: replace.expectedIds, messages: saveMessages })
-        : JSON.stringify(folderId ? { messages: saveMessages, folder_id: folderId } : { messages: saveMessages })
-      const url = replace ? `/api/sessions/${threadId}/turns/${replace.index}` : `/api/sessions/${threadId}/messages`
-      let saved = false
-      let historyChanged = false
-      try {
-        for (let attempt = 0; ; attempt++) {
-          let retryable = true
-          try {
-            const res = await fetch(url, {
-              method: replace ? 'PUT' : 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body,
-            })
-            if (res.ok) {
-              saved = true
-              break
-            }
-            if (replace && res.status === 409) historyChanged = true
-            retryable = res.status >= 500
-          } catch {
-            // network error -> retryable
+  const persistTurn = useCallback(async (threadId: string, saveMessages: Record<string, unknown>[]) => {
+    // The pending folder rides along only while it is pending (PRP-0196): it matters
+    // when this save creates the record because the init call failed; an append to an
+    // existing record ignores it server-side (UDR-0178 D6).
+    const folderId = initFolderIdRef.current
+    const body = JSON.stringify(folderId ? { messages: saveMessages, folder_id: folderId } : { messages: saveMessages })
+    const url = `/api/sessions/${threadId}/messages`
+    let saved = false
+    try {
+      for (let attempt = 0; ; attempt++) {
+        let retryable = true
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+          if (res.ok) {
+            saved = true
+            break
           }
-          if (!retryable || attempt >= SAVE_RETRY_DELAYS_MS.length) break
-          if (!savingRef.current) {
-            savingRef.current = true
-            // Nothing keeps focus under the lock (the composer would still take Enter).
-            if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-          }
-          setSaveRetry({ attempt: attempt + 1, total: SAVE_RETRY_DELAYS_MS.length })
-          await sleep(SAVE_RETRY_DELAYS_MS[attempt])
+          retryable = res.status >= 500
+        } catch {
+          // network error -> retryable
         }
-      } finally {
-        savingRef.current = false
-        setSaveRetry(null)
+        if (!retryable || attempt >= SAVE_RETRY_DELAYS_MS.length) break
+        if (!savingRef.current) {
+          savingRef.current = true
+          // Nothing keeps focus under the lock (the composer would still take Enter).
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        }
+        setSaveRetry({ attempt: attempt + 1, total: SAVE_RETRY_DELAYS_MS.length })
+        await sleep(SAVE_RETRY_DELAYS_MS[attempt])
       }
-      if (historyChanged) {
-        // The chat changed in another tab (UDR-0226 D6): show what is saved, nothing was replaced.
-        const loaded = await fetchSessionMessages(threadId)
-        if (loaded.status === 'ok' && threadIdRef.current === threadId) setMessages(loaded.messages)
-        onPersistErrorRef.current?.(
-          'This chat changed in another tab or window, so the answer was not replaced. The latest chat is now shown.',
-        )
-      } else if (!saved) {
-        onPersistErrorRef.current?.('This reply could not be saved. It will be missing after a reload.')
-      }
-      onStreamCompleteRef.current?.()
-    },
-    [],
-  )
+    } finally {
+      savingRef.current = false
+      setSaveRetry(null)
+    }
+    if (!saved) {
+      onPersistErrorRef.current?.('This reply could not be saved. It will be missing after a reload.')
+    }
+    onStreamCompleteRef.current?.()
+  }, [])
 
   /**
    * Answer to 409 history_changed (PRP-0245, UDR-0226 D6): this tab's list no longer matches the
@@ -482,27 +463,85 @@ export function useChat(options?: UseChatOptions) {
     if (body?.detail?.error !== 'history_changed') return false
     const threadId = threadIdRef.current
     const loaded = await fetchSessionMessages(threadId)
-    if (loaded.status === 'ok' && threadIdRef.current === threadId) setMessages(loaded.messages)
+    if (loaded.status === 'ok' && threadIdRef.current === threadId) {
+      setMessages(loaded.messages)
+      setVersionPoints(loaded.versionPoints)
+    }
     onPersistErrorRef.current?.(HISTORY_CHANGED_MESSAGE)
     return true
   }, [])
 
-  /** Rewind the saved conversation; reports and returns false when the server refused. */
-  const truncateSaved = useCallback(
+  /**
+   * Keep the conversation from position `idx` on as a version and start a new, empty one there (PRP-0282,
+   * UDR-0262 D2). Awaited before the run, so the run's history ends at the point on every lane. The screen keeps
+   * the messages before `idx` and the bars whose first message is among them, plus the new point. Returns false
+   * (and reports) when the server refused; nothing was changed then.
+   */
+  const startVersion = useCallback(
     async (idx: number): Promise<boolean> => {
+      const current = messagesRef.current
+      let point: VersionPoint | null = null
       try {
-        const res = await fetch(`/api/sessions/${threadIdRef.current}/truncate`, {
+        const res = await fetch(`/api/sessions/${threadIdRef.current}/versions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(rewindBody(messagesRef.current, idx)),
+          body: JSON.stringify(versionBody(current, idx)),
         })
-        if (res.ok || res.status === 404) return true // 404: nothing saved yet to rewind
-        if (await recoverIfHistoryChanged(res)) return false
+        if (res.ok) {
+          const body = (await res.json().catch(() => null)) as { point?: unknown } | null
+          point = parseNewPoint(body?.point)
+        } else if (res.status !== 404) {
+          // 404: nothing saved yet, so there is nothing to keep.
+          if (!(await recoverIfHistoryChanged(res))) {
+            onPersistErrorRef.current?.('The conversation could not be updated. Please try again.')
+          }
+          return false
+        }
+      } catch {
+        onPersistErrorRef.current?.('The conversation could not be updated. Please try again.')
+        return false
+      }
+      const kept = new Set(current.slice(0, idx).map((m) => m.id))
+      setVersionPoints((prev) => {
+        const next = prev.filter((p) => p.anchorId !== null && kept.has(p.anchorId) && p.parentId !== point?.parentId)
+        return point ? [...next, point] : next
+      })
+      return true
+    },
+    [recoverIfHistoryChanged],
+  )
+
+  /**
+   * Show another version of a point, older or newer (PRP-0282, UDR-0262 D4). The server swaps it in one write and
+   * returns the chat, which replaces the screen's list.
+   */
+  const selectVersion = useCallback(
+    async (parentId: string, versionId: string) => {
+      if (savingRef.current || abortRef.current) return
+      const threadId = threadIdRef.current
+      const current = messagesRef.current
+      const point = versionPointsRef.current.find((p) => p.parentId === parentId)
+      const start = point?.anchorId ? current.findIndex((m) => m.id === point.anchorId) : -1
+      const known = start === -1 ? [] : current.slice(start).map((m) => m.id)
+      try {
+        const res = await fetch(`/api/sessions/${threadId}/versions/select`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parent_id: parentId, version_id: versionId, known_ids: known }),
+        })
+        if (res.ok) {
+          const data = (await res.json()) as Record<string, unknown>
+          if (threadIdRef.current !== threadId) return
+          setMessages(convertMafMessages((data.messages as Record<string, unknown>[]) ?? [], data.translations))
+          setVersionPoints(parseVersionPoints(data.version_points))
+          onStreamCompleteRef.current?.()
+          return
+        }
+        if (await recoverIfHistoryChanged(res)) return
       } catch {
         // fall through
       }
-      onPersistErrorRef.current?.('The conversation could not be updated. Please try again.')
-      return false
+      onPersistErrorRef.current?.('The version could not be shown. Please try again.')
     },
     [recoverIfHistoryChanged],
   )
@@ -535,17 +574,18 @@ export function useChat(options?: UseChatOptions) {
          * which withholds the hosted web search tool for this one run.
          */
         withoutWebSearch?: boolean
-        /** Replace one turn in place instead of appending (PRP-0279, UDR-0259). */
-        replace?: ReplaceTurn
+        /**
+         * The Versions bar that waits for this turn's first message (PRP-0282): the point whose `anchorId` is this
+         * value (null: the new, still empty version) is anchored on the question, or on the answer of a regenerate.
+         */
+        versionAnchorFrom?: string | null
       },
       // `committed` is true once the AG-UI stream emitted its first event (the turn
       // is live server-side); `success` is the pre-PRP-0110 stream-completed flag.
       // Only `committed` decides whether the composer keeps or restores the text.
     ): Promise<{ committed: boolean; success: boolean }> => {
-      const replace = options?.replace
       const userMessage: ChatMessage = {
-        // A replaced turn keeps its ids, so what is keyed by them -- translations -- stays (UDR-0259 D5).
-        id: replace?.questionId ?? crypto.randomUUID(),
+        id: crypto.randomUUID(),
         role: 'user',
         content: userContent,
         createdAt: new Date().toISOString(),
@@ -560,10 +600,7 @@ export function useChat(options?: UseChatOptions) {
       // another -- when it is a single run producing a single reply.
       const resumeTarget = options?.workflowResume ? currentMessages.at(-1) : undefined
       const continued = resumeTarget?.role === 'assistant' ? resumeTarget : undefined
-      const assistantId = continued?.id ?? replace?.answerId ?? crypto.randomUUID()
-      const replacedTranslations = replace?.answerId
-        ? replace.original.find((m) => m.id === replace.answerId)?.translations
-        : undefined
+      const assistantId = continued?.id ?? crypto.randomUUID()
       const assistantMessage: ChatMessage = continued ?? {
         id: assistantId,
         role: 'assistant',
@@ -572,9 +609,6 @@ export function useChat(options?: UseChatOptions) {
         // Run-target label (PRP-0118): which agent / workflow produced this turn. Known
         // client-side at send time (the modal decides it); shown in the action bar.
         ...(runTargetLabelRef.current ? { runTarget: runTargetLabelRef.current } : {}),
-        // PRP-0279 (UDR-0259 D5): a replaced answer keeps its translations on screen too, as the server keeps
-        // them under the same id. Without this they reappeared only after a reload.
-        ...(replacedTranslations && replacedTranslations.length > 0 ? { translations: replacedTranslations } : {}),
       }
 
       // PRP-0110 / UDR-0088 D3: the send is COMMITTED once the AG-UI SSE stream
@@ -588,12 +622,14 @@ export function useChat(options?: UseChatOptions) {
         setMessages(currentMessages)
       } else if (options?.skipUserMessage) {
         setMessages([...currentMessages, assistantMessage])
-      } else if (replace) {
-        // The new answer streams where the old one was; the later turns stay below it.
-        setMessages([...currentMessages, userMessage, assistantMessage, ...replace.after])
-        setReplacingId(assistantId)
       } else {
         setMessages([...currentMessages, userMessage, assistantMessage])
+      }
+      if (options && 'versionAnchorFrom' in options) {
+        // The version's first message: the question, or the answer of a regenerate (UDR-0262 D7).
+        const from = options.versionAnchorFrom
+        const anchorId = options.skipUserMessage ? assistantId : userMessage.id
+        setVersionPoints((prev) => prev.map((p) => (p.anchorId === from ? { ...p, anchorId } : p)))
       }
       setIsLoading(true)
 
@@ -611,9 +647,11 @@ export function useChat(options?: UseChatOptions) {
       let runEnded = false
       // How the lost reply's Retry re-sends this turn (UDR-0214 D4): a workflow resume
       // cannot be retried (the paused run was cancelled with the connection).
-      // A replace has no Retry: Retry appends, and the old turn is still saved (UDR-0259 D6).
-      const retryMode: LostReplyRetry =
-        options?.workflowResume || replace ? null : options?.skipUserMessage ? 'regenerate' : 'send'
+      const retryMode: LostReplyRetry = options?.workflowResume
+        ? null
+        : options?.skipUserMessage
+          ? 'regenerate'
+          : 'send'
       const endUnfinishedWorkflow = (message: string) => {
         if (!workflowTurn || runEnded) return
         runEnded = true
@@ -647,7 +685,7 @@ export function useChat(options?: UseChatOptions) {
         // Temporary Chat (CTR-0107) skips init: init creates a sidebar-visible
         // .sessions entry, which a temporary chat must never have. The temp_
         // session is created lazily in the .temporary/ quarantine by save_messages.
-        if (!options?.skipUserMessage && !temporaryRef.current && !replace) {
+        if (!options?.skipUserMessage && !temporaryRef.current) {
           const initTitle = userContent.slice(0, 100)
           // "New chat in folder" (PRP-0196): the folder travels on the creating write.
           const initFolderId = initFolderIdRef.current
@@ -683,8 +721,6 @@ export function useChat(options?: UseChatOptions) {
         const aguiState: Record<string, unknown> = {}
         if (temporaryRef.current) aguiState.temporary = true
         if (options?.withoutWebSearch) aguiState.web_search = false
-        // PRP-0279 (CTR-0009 v31): the run reads only the history before this question.
-        if (replace) aguiState.replace_turn = { question_id: replace.questionId }
         // Declarative Workflow run-target (PRP-0118, CTR-0009, UDR-0101 D5). When set,
         // the backend streams the compiled workflow instead of the active agent; each
         // node's model + options come from its referenced Prompt agent (UDR-0101 D7).
@@ -780,8 +816,6 @@ export function useChat(options?: UseChatOptions) {
         // PRP-0268 (UDR-0249 D4): the provider cut the stream and the turn was not started
         // again. Holds the run-error message; the turn is shown with Retry and not saved.
         let streamInterrupted = ''
-        // PRP-0279 (UDR-0259 D3): the server refused the replace before any model call.
-        let replaceRefused: { code: string; message: string } | null = null
         // The turn's MCP App View (CTR-0068 v2): saved with the message so a reload rebuilds it.
         let completedMcpApp: McpAppEvent | undefined
         while (true) {
@@ -1025,10 +1059,6 @@ export function useChat(options?: UseChatOptions) {
                         : msg,
                     ),
                   )
-                  // PRP-0279: a refused replace puts the list back after the stream (UDR-0259 D3).
-                  if (replace && (event.code === 'history_changed' || event.code === 'replace_unsupported')) {
-                    replaceRefused = { code: event.code, message: errorMsg }
-                  }
                   break
                 }
                 case 'CUSTOM': {
@@ -1164,19 +1194,6 @@ export function useChat(options?: UseChatOptions) {
         // (UDR-0177 D5, UDR-0214 D3): a cut reply must not be saved as if it were complete.
         if (committed && !runEnded) throw new Error(STREAM_ENDED_EARLY)
 
-        // A refused replace changed nothing: the screen goes back, or to the saved chat when it changed.
-        if (replace && replaceRefused) {
-          streamSuccess = false
-          setMessages(replace.original)
-          if (replaceRefused.code === 'history_changed') {
-            const threadId = threadIdRef.current
-            const loaded = await fetchSessionMessages(threadId)
-            if (loaded.status === 'ok' && threadIdRef.current === threadId) setMessages(loaded.messages)
-          }
-          onPersistErrorRef.current?.(`${replaceRefused.message} Nothing was changed.`)
-          return { committed, success: streamSuccess }
-        }
-
         // A cut provider stream that was not started again (UDR-0249 D4): keep the text that
         // arrived, show the lost-reply notice with Retry, and do NOT save the turn -- a cut
         // answer saved as complete would be sent back to the model as if it had answered.
@@ -1234,8 +1251,6 @@ export function useChat(options?: UseChatOptions) {
             prev.map((msg) => (msg.id === assistantId ? { ...msg, workflowCompleted: { steps: workflowSteps } } : msg)),
           )
         }
-        // A replace that failed saves nothing: the old turn is still the saved one (UDR-0259 D6).
-        if (replace && !streamSuccess) return { committed, success: streamSuccess }
         if (assistantContent || workflowEnded) {
           // Persist the message ids so identity is STABLE across reload (the
           // backend stores them as `message_id`; the loader restores them). Keeps
@@ -1311,11 +1326,7 @@ export function useChat(options?: UseChatOptions) {
             // Awaited (PRP-0174): the next turn's history is read from this save, so the
             // chat stays busy -- and is locked while a failed save is retried -- until it
             // is on disk or has definitively failed.
-            await persistTurn(
-              threadIdRef.current,
-              saveMessages,
-              replace ? { index: replace.index, expectedIds: replace.expectedIds } : undefined,
-            )
+            await persistTurn(threadIdRef.current, saveMessages)
           }
         }
       } catch (error) {
@@ -1346,10 +1357,6 @@ export function useChat(options?: UseChatOptions) {
                   : msg,
               ),
             )
-          } else if (!committed && replace) {
-            // The replace never reached the agent: nothing changed, so the screen goes back.
-            setMessages(replace.original)
-            onPersistErrorRef.current?.(`The question could not be sent (${browserMessage}). Nothing was changed.`)
           } else if (!committed && !options?.skipUserMessage) {
             // Pre-commit failure (server down / restarting / 401 before the first
             // event). The turn never reached the agent, so drop the empty assistant
@@ -1393,7 +1400,6 @@ export function useChat(options?: UseChatOptions) {
         )
 
         setIsLoading(false)
-        setReplacingId(null)
         abortRef.current = null
       }
 
@@ -1468,6 +1474,8 @@ export function useChat(options?: UseChatOptions) {
       setMessages(truncated)
       const { committed } = await streamResponse(failed.content, truncated, {
         images: failed.images,
+        // A failed first question of a version keeps its Versions bar (PRP-0282).
+        versionAnchorFrom: failed.id,
       })
       if (!committed) {
         hadPrecommitFailureRef.current = true
@@ -1480,7 +1488,7 @@ export function useChat(options?: UseChatOptions) {
   )
 
   const editUserMessage = useCallback(
-    async (messageId: string, newContent: string, mode: QuestionEditMode = 'rewind') => {
+    async (messageId: string, newContent: string) => {
       if (savingRef.current) return
       const current = messagesRef.current
       const idx = current.findIndex((m) => m.id === messageId)
@@ -1492,38 +1500,14 @@ export function useChat(options?: UseChatOptions) {
       const originalImages = current[idx].images
       const images = originalImages && originalImages.length > 0 ? { images: originalImages } : {}
 
-      if (mode === 'replace') {
-        // PRP-0279 (UDR-0259 D2-D5): only this turn is run again and saved over the old one; the
-        // later turns are kept. Nothing is rewound first.
-        let end = current.findIndex((m, i) => i > idx && m.role === 'user')
-        if (end === -1) end = current.length
-        const turn = current.slice(idx, end)
-        await streamResponse(newContent, truncated, {
-          ...images,
-          replace: {
-            index: idx,
-            questionId: messageId,
-            answerId: turn.find((m) => m.role === 'assistant')?.id,
-            expectedIds: turn.map((m) => m.id),
-            after: current.slice(end),
-            original: current,
-          },
-        })
-        return
-      }
+      // PRP-0282 (UDR-0262 D2): the conversation from this question on is kept as a version, and a new one starts
+      // here. Awaited so the server's file ends at the point BEFORE streamResponse triggers POST /ag-ui/ ->
+      // before_run reads the file (otherwise the run could read the old turns). A refused request stops the edit.
+      if (!(await startVersion(idx))) return
 
-      // Truncate backend session
-      // Await the truncate so the backend session file is persisted BEFORE
-      // streamResponse triggers POST /ag-ui/ -> before_run reads the file.
-      // Otherwise the two requests race and before_run can load stale,
-      // un-truncated history (duplicate / out-of-order turns), which the
-      // Azure OpenAI Responses API can reject mid-stream. A refused truncate
-      // stops the edit (PRP-0174): re-sending would append after stale history.
-      if (!(await truncateSaved(idx))) return
-
-      await streamResponse(newContent, truncated, originalImages && originalImages.length > 0 ? images : undefined)
+      await streamResponse(newContent, truncated, { ...images, versionAnchorFrom: null })
     },
-    [streamResponse, truncateSaved],
+    [streamResponse, startVersion],
   )
 
   const regenerateAssistantMessage = useCallback(
@@ -1546,21 +1530,18 @@ export function useChat(options?: UseChatOptions) {
       // Keep messages up to (but not including) this assistant message
       const truncated = current.slice(0, idx)
 
-      // Truncate backend session (remove only this assistant message)
-      // Await the truncate so the backend session file is persisted BEFORE
-      // streamResponse triggers POST /ag-ui/ -> before_run reads the file.
-      // Otherwise the two requests race and before_run can load stale,
-      // un-truncated history (duplicate / out-of-order turns), which the
-      // Azure OpenAI Responses API can reject mid-stream.
-      if (!(await truncateSaved(idx))) return
+      // PRP-0282 (UDR-0262 D2): this answer and everything after it are kept as a version, and a new one starts
+      // here. Awaited for the same reason as an edit: before_run must read the file that ends at the point.
+      if (!(await startVersion(idx))) return
 
       // Re-stream without adding a new user message (user message already in truncated)
       await streamResponse(userContent, truncated, {
         skipUserMessage: true,
+        versionAnchorFrom: null,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
       })
     },
-    [streamResponse, truncateSaved],
+    [streamResponse, startVersion],
   )
 
   /**
@@ -1585,6 +1566,8 @@ export function useChat(options?: UseChatOptions) {
       if (retry !== 'send' || user?.role !== 'user') return
       await streamResponse(user.content, current.slice(0, idx - 1), {
         images: user.images,
+        // The question of a version that was not saved keeps its Versions bar (PRP-0282).
+        versionAnchorFrom: user.id,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
       })
     },
@@ -1612,11 +1595,19 @@ export function useChat(options?: UseChatOptions) {
       // Not retried: a delete is addressed by index and is not idempotent. A refusal
       // puts the message back so the screen matches what is saved (PRP-0174). The id
       // refuses a delete whose index points at another message now (UDR-0226 D6).
-      fetch(`/api/sessions/${threadIdRef.current}/messages/${idx}?expected_id=${encodeURIComponent(messageId)}`, {
+      const threadId = threadIdRef.current
+      fetch(`/api/sessions/${threadId}/messages/${idx}?expected_id=${encodeURIComponent(messageId)}`, {
         method: 'DELETE',
       })
         .then(async (res) => {
-          if (res.ok) return
+          if (res.ok) {
+            // A point can move to the message before (UDR-0262 D9): read the bars again.
+            if (versionPointsRef.current.length > 0) {
+              const loaded = await fetchSessionMessages(threadId)
+              if (loaded.status === 'ok' && threadIdRef.current === threadId) setVersionPoints(loaded.versionPoints)
+            }
+            return
+          }
           setMessages(current)
           if (await recoverIfHistoryChanged(res)) return
           throw new Error(`HTTP ${res.status}`)
@@ -1827,8 +1818,9 @@ export function useChat(options?: UseChatOptions) {
   return {
     messages,
     isLoading,
-    /** The answer being re-generated in place (PRP-0279); null when none. */
-    replacingId,
+    /** Where versions of the conversation part (PRP-0282): one Versions bar each. */
+    versionPoints,
+    selectVersion,
     /** A failed save is being retried; the chat is locked meanwhile (UDR-0156 D4). */
     saveRetry,
     sendMessage,

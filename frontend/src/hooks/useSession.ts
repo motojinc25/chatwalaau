@@ -19,6 +19,7 @@ import {
   type SessionSummary,
   type ToolCall,
   type UsageInfo,
+  type VersionPoint,
 } from '@/types/chat'
 
 const STORAGE_KEY = 'chatwalaau-thread-id'
@@ -110,7 +111,7 @@ function normalizeFolders(data: unknown): SessionFolder[] {
  * MAF stores: { role, contents: [{ type: "text", text: "..." }] }
  * Legacy sessions may use "text_content" / "reasoning_content" type names.
  */
-function convertMafMessages(mafMessages: Record<string, unknown>[], translations?: unknown): ChatMessage[] {
+export function convertMafMessages(mafMessages: Record<string, unknown>[], translations?: unknown): ChatMessage[] {
   const result: ChatMessage[] = []
   // Beside the messages, keyed by message id (CTR-0295, UDR-0254 D1).
   const pagesById = (translations && typeof translations === 'object' ? translations : {}) as Record<string, unknown>
@@ -220,12 +221,37 @@ function convertMafMessages(mafMessages: Record<string, unknown>[], translations
   return result
 }
 
+/** The version points of a loaded chat (CTR-0015 v10 `version_points`, UDR-0262 D7); malformed rows are dropped. */
+export function parseVersionPoints(raw: unknown): VersionPoint[] {
+  if (!Array.isArray(raw)) return []
+  const points: VersionPoint[] = []
+  for (const row of raw) {
+    if (!row || typeof row !== 'object') continue
+    const r = row as Record<string, unknown>
+    const ids = Array.isArray(r.ids) ? r.ids.filter((id): id is string => typeof id === 'string') : []
+    if (typeof r.parent_id !== 'string' || ids.length < 2 || typeof r.current !== 'number') continue
+    points.push({
+      parentId: r.parent_id,
+      anchorId: typeof r.anchor_id === 'string' ? r.anchor_id : null,
+      ids,
+      current: Math.min(Math.max(0, r.current), ids.length - 1),
+    })
+  }
+  return points
+}
+
 // A chat load that fails for a reason other than 404 is retried once after this delay
 // before the failure is shown (PRP-0174, UDR-0156 D8).
 const LOAD_RETRY_DELAY_MS = 1000
 
 type SessionLoadResult =
-  | { status: 'ok'; messages: ChatMessage[]; folderId: string | null; harnessProject: string | null }
+  | {
+      status: 'ok'
+      messages: ChatMessage[]
+      versionPoints: VersionPoint[]
+      folderId: string | null
+      harnessProject: string | null
+    }
   | { status: 'not_found' }
   | { status: 'failed' }
 
@@ -258,6 +284,7 @@ export async function fetchSessionMessages(threadId: string, signal?: AbortSigna
         return {
           status: 'ok',
           messages: convertMafMessages(data.messages ?? [], data.translations),
+          versionPoints: parseVersionPoints(data.version_points),
           folderId,
           harnessProject,
         }
@@ -313,6 +340,8 @@ export function useSession() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [folders, setFolders] = useState<SessionFolder[]>([])
   const [initialMessages, setInitialMessages] = useState<ChatMessage[]>([])
+  // The loaded chat's version points (PRP-0282), set together with its messages.
+  const [initialVersionPoints, setInitialVersionPoints] = useState<VersionPoint[]>([])
   const [isSwitching, setIsSwitching] = useState(false)
   // A chat opened by its link (?session= on page load) is loading (PRP-0259, UDR-0240 D6).
   // Set in the INITIAL state so the first render already shows the loading view, never the
@@ -604,6 +633,7 @@ export function useSession() {
       if (result.status === 'ok') {
         setLoadFailedThreadId(null)
         setInitialMessages(result.messages)
+        setInitialVersionPoints(result.versionPoints)
         setOpenFolder({ threadId: id, folderId: result.folderId, pending: false })
         setOpenHarnessProject({ threadId: id, project: result.harnessProject })
       } else if (result.status === 'failed') {
@@ -631,11 +661,13 @@ export function useSession() {
     const result = await fetchSessionMessages(id)
     if (result.status === 'ok') {
       setInitialMessages(result.messages)
+      setInitialVersionPoints(result.versionPoints)
       setLoadFailedThreadId(null)
       setOpenFolder({ threadId: id, folderId: result.folderId, pending: false })
       setOpenHarnessProject({ threadId: id, project: result.harnessProject })
     } else if (result.status === 'not_found') {
       setInitialMessages([])
+      setInitialVersionPoints([])
       setLoadFailedThreadId(null)
     }
     setIsSwitching(false)
@@ -661,6 +693,7 @@ export function useSession() {
       const newId = crypto.randomUUID()
       setLoadFailedThreadId(null)
       setInitialMessages([])
+      setInitialVersionPoints([])
       setThreadId(newId)
       setOpenFolder(folderId ? { threadId: newId, folderId, pending: true } : null)
       navigate('/chat', { replace: true })
@@ -711,6 +744,7 @@ export function useSession() {
 
       const result = await fetchSessionMessages(targetThreadId)
       setInitialMessages(result.status === 'ok' ? result.messages : [])
+      setInitialVersionPoints(result.status === 'ok' ? result.versionPoints : [])
       setLoadFailedThreadId(result.status === 'failed' ? targetThreadId : null)
       setOpenFolder(
         result.status === 'ok' ? { threadId: targetThreadId, folderId: result.folderId, pending: false } : null,
@@ -1210,6 +1244,7 @@ export function useSession() {
     sessions,
     folders,
     initialMessages,
+    initialVersionPoints,
     isSwitching,
     openingLink,
     cancelLinkLoad,
