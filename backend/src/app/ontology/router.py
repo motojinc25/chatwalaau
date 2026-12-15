@@ -1384,6 +1384,50 @@ async def ontology_metrics(ontology_id: str) -> dict:
     return {**counted, "revision": store.revision_of(data)}
 
 
+async def _metrics_evidence(ontology_id: str) -> Any:
+    from app.ontology.metrics_evidence import evidence_of
+
+    _require_enabled()
+    _entry_or_404(ontology_id)
+    data = await run_in_threadpool(store.read_ontology_bytes, ontology_id) or b""
+    try:
+        return await run_in_threadpool(evidence_of, data, store.revision_of(data))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/{ontology_id}/metrics/source", dependencies=[Depends(verify_api_key)])
+async def ontology_metrics_source(ontology_id: str) -> dict:
+    """The saved file as an expanded TriG listing, one triple per line (PRP-0281, UDR-0261 D1)."""
+    evidence = await _metrics_evidence(ontology_id)
+    body: dict[str, Any] = {
+        "revision": evidence.revision,
+        "format": "trig",
+        "available": evidence.available,
+        "triples": evidence.triples,
+        "lines": evidence.lines,
+    }
+    if evidence.reason:
+        body["reason"] = evidence.reason
+    return body
+
+
+@router.get("/{ontology_id}/metrics/evidence", dependencies=[Depends(verify_api_key)])
+async def ontology_metrics_evidence(ontology_id: str, item: str, revision: str | None = None) -> dict:
+    """One count's groups as line indexes into the listing of the same revision (UDR-0261 D2, D3)."""
+    from app.ontology.metrics_evidence import UnknownItem
+
+    evidence = await _metrics_evidence(ontology_id)
+    if revision is not None and revision != evidence.revision:
+        raise HTTPException(status_code=409, detail=_STALE_REVISION)
+    if not evidence.available:
+        raise HTTPException(status_code=422, detail=evidence.reason)
+    try:
+        return {"revision": evidence.revision, **evidence.item(item)}
+    except UnknownItem as exc:
+        raise HTTPException(status_code=422, detail=f"No metric is named {item!r}.") from exc
+
+
 @router.get("/{ontology_id}", dependencies=[Depends(verify_api_key)])
 async def get_ontology(ontology_id: str) -> dict:
     """The CTR-0169 v3 statement-complete projection plus the file ``revision``."""

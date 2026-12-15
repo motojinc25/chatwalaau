@@ -9,7 +9,8 @@ Counts the stored file AS STATED (all graphs together, no imports, no entailment
 * every triple in exactly one bucket -- in axioms, ontology header, undeclared property (a predicate with
   no OWL kind; never guessed) or not mapped -- so the numbers always add up to the triple count (D4).
 
-One pass over the quads; nothing is stored (D5).
+One pass over the quads; nothing is stored (D5). The pass also records which triples made each number, so the
+evidence of every count can be shown (PRP-0281, UDR-0261 D2; ``metrics_evidence``).
 """
 
 from __future__ import annotations
@@ -150,17 +151,22 @@ class _Graph:
         seen: set[str] = set()
         graphs: set[str] = set()
         self.triples: list[tuple[Any, str, Any]] = []
+        # The distinct quads in file order, and the triple index of each distinct triple (the evidence listing).
+        self.quads: list[Any] = []
+        self.index_of: dict[str, int] = {}
         for quad in quads:
             identity = str(quad)
             if identity in seen_quads:
                 continue
             seen_quads.add(identity)
+            self.quads.append(quad)
             if not isinstance(quad.graph_name, ox.DefaultGraph):
                 graphs.add(str(quad.graph_name))
             key = str(quad.triple)
             if key in seen:
                 continue
             seen.add(key)
+            self.index_of[key] = len(self.triples)
             self.triples.append((quad.subject, quad.predicate.value, quad.object))
         self.quad_count = len(seen_quads)
         self.named_graphs = len(graphs)
@@ -212,12 +218,24 @@ class _Counter:
         self.consumed: set[str] = set()
         self.ontologies: set[str] = set()
         self.kinds: dict[str, str] = {}
+        # Evidence (UDR-0261 D2): the triple being read, the axiom group it opens, and the triples of each number.
+        self.at: int | None = None
+        self.group: list[int] | None = None
+        self.decl_at: dict[str, dict[str, list[int]]] = {kind: {} for kind in (*ENTITY_KINDS, UNKNOWN_PROPERTY)}
+        self.ref_at: dict[str, dict[str, list[int]]] = {kind: {} for kind in (*ENTITY_KINDS, UNKNOWN_PROPERTY)}
+        self.axiom_groups: dict[str, list[list[int]]] = {}
+        self.expression_groups: list[list[int]] = []
+        self.annotated_groups: list[list[int]] = []
+        self.header_annotations: list[int] = []
+        self.header_imports: list[int] = []
+        self.undeclared_at: dict[str, list[int]] = {}
+        self.unmapped_at: dict[str, list[int]] = {}
 
     # ---- kinds ------------------------------------------------------------------------
 
     def _collect_declarations(self) -> None:
         g = self.g
-        for s, p, o in g.triples:
+        for index, (s, p, o) in enumerate(g.triples):
             subject, value = g.iri(s), g.iri(o)
             if p != RDF_TYPE or subject is None or value is None:
                 continue
@@ -225,6 +243,7 @@ class _Counter:
                 self.ontologies.add(str(s))
             elif value in DECLARATION_TYPES:
                 self.declared[DECLARATION_TYPES[value]].add(subject)
+                self.decl_at[DECLARATION_TYPES[value]].setdefault(subject, []).append(index)
             elif value in OBJECT_CHARACTERISTICS:
                 self.kinds.setdefault(subject, "object")
         for subject in self.declared["ObjectProperty"]:
@@ -250,10 +269,16 @@ class _Counter:
         value = self.g.iri(prop)
         return self.kinds.get(value) if value else None
 
+    def _site(self, kind: str, value: str) -> None:
+        sites = self.ref_at[kind].setdefault(value, [])
+        if self.at is not None and self.at not in sites:
+            sites.append(self.at)
+
     def ref(self, kind: str, term: Any) -> None:
         value = self.g.iri(term)
         if value is not None:
             self.referenced[kind].add(value)
+            self._site(kind, value)
 
     def ref_property(self, term: Any) -> None:
         kind = self.kind(term)
@@ -268,12 +293,15 @@ class _Counter:
             datatype = term.datatype.value
             if datatype not in (f"{XSD}string", f"{RDF}langString"):
                 self.referenced["Datatype"].add(datatype)
+                self._site("Datatype", datatype)
 
     # ---- buckets ----------------------------------------------------------------------
 
     def take(self, index: int, bucket: str) -> None:
         if self.g.bucket[index] is None:
             self.g.bucket[index] = bucket
+            if bucket == IN_AXIOMS and self.group is not None:
+                self.group.append(index)
 
     def consume(self, node: Any, role: str = "class") -> None:
         """Put a blank node's structure (list cells, class expression) in the referring axiom."""
@@ -286,11 +314,14 @@ class _Counter:
             g.values(node, p) for p in (*_CLASS_LISTS, f"{OWL}complementOf", f"{OWL}oneOf", f"{OWL}onProperty")
         ):
             self.expressions += 1
+            self.expression_groups.append(list(g.by_subject.get(str(node), [])))
         prop = (g.values(node, f"{OWL}onProperty") or [None])[0]
         if prop is not None:
             self.ref_property(prop)
+        outer = self.at
         for index in g.by_subject.get(str(node), []):
             _s, p, o = g.triples[index]
+            self.at = index
             self.take(index, IN_AXIOMS)
             if p == RDF_FIRST:
                 self._ref_role(role, o)
@@ -314,6 +345,7 @@ class _Counter:
                 self.consume(o, role)
             else:
                 self.ref_literal(o)
+        self.at = outer
 
     def _ref_role(self, role: str, term: Any) -> None:
         if role == "class":
@@ -338,6 +370,8 @@ class _Counter:
 
     def axiom(self, kind: str, index: int) -> None:
         self.axioms[kind] += 1
+        self.group = []
+        self.axiom_groups.setdefault(kind, []).append(self.group)
         self.take(index, IN_AXIOMS)
 
     # ---- passes -----------------------------------------------------------------------
@@ -349,30 +383,39 @@ class _Counter:
         for index, (s, p, o) in enumerate(g.triples):
             if str(s) not in self.ontologies:
                 continue
+            self.at, self.group = index, None
             self.take(index, HEADER)
             if p == f"{OWL}imports":
                 self.imports += 1
+                self.header_imports.append(index)
             elif p != RDF_TYPE and self.kind_of_predicate(p) == "annotation":
                 self.ontology_annotations += 1
+                self.header_annotations.append(index)
                 self.ref("AnnotationProperty", g.ox.NamedNode(p))
                 self.ref_literal(o)
         # Structures that are an axiom of their own (blank-node subjects).
         for index, (s, p, o) in enumerate(g.triples):
             if p == RDF_TYPE and g.is_blank(s) and g.iri(o) in STRUCTURE_TYPES and str(s) not in self.consumed:
+                self.at, self.group = index, None
                 self._structure(s, g.iri(o) or "", index)
         # Named subjects first, so a referred blank node is consumed before it is looked at alone.
         order = [i for i, (s, _p, _o) in enumerate(g.triples) if not g.is_blank(s)]
         order += [i for i, (s, _p, _o) in enumerate(g.triples) if g.is_blank(s)]
         for index in order:
             if g.bucket[index] is None:
+                self.at, self.group = index, None
                 self._statement(index)
+        self.group = None
         for index, (_s, p, o) in enumerate(g.triples):
+            self.at = index
             if g.bucket[index] in (IN_AXIOMS, HEADER):
                 self.ref_literal(o)
             if g.bucket[index] is None:
                 g.bucket[index] = UNMAPPED
             if g.bucket[index] == UNMAPPED:
                 self.unmapped[p] += 1
+                self.unmapped_at.setdefault(p, []).append(index)
+        self.at = None
 
     def kind_of_predicate(self, predicate: str) -> str | None:
         return self.kinds.get(predicate)
@@ -406,6 +449,8 @@ class _Counter:
         elif kind in (f"{OWL}Axiom", f"{OWL}Annotation") and g.values(node, f"{OWL}annotatedSource"):
             # An annotated axiom: the annotations belong to the axiom; they add no axiom of their own.
             self.axiom_annotations += 1
+            self.group = []
+            self.annotated_groups.append(self.group)
             self.take(type_index, IN_AXIOMS)
             self.consume(node, "annotation")
 
@@ -483,8 +528,10 @@ class _Counter:
         if kind is None and not p.startswith((RDF, RDFS, OWL)):
             self.take(index, UNDECLARED)
             self.undeclared[p] += 1
+            self.undeclared_at.setdefault(p, []).append(index)
             if p not in self.declared[UNKNOWN_PROPERTY]:
                 self.referenced[UNKNOWN_PROPERTY].add(p)
+                self._site(UNKNOWN_PROPERTY, p)
             return
         # Anything else (a kind mismatch, an unknown OWL construct): not mapped.
 
@@ -568,40 +615,54 @@ def _capped(counter: Counter[str], key: str) -> tuple[list[dict[str, Any]], bool
     return rows[:LIST_CAP], len(rows) > LIST_CAP
 
 
-def compute(quads: list[Any]) -> dict[str, Any]:
-    """The CTR-0171 v17 metrics of a parsed file (``vocabulary.read_dataset`` quads)."""
+def entity_sets(counter: _Counter) -> dict[str, tuple[set[str], set[str]]]:
+    """Per entity kind (and the unknown-kind property row when it has entries): (declared, referenced only)."""
+    out: dict[str, tuple[set[str], set[str]]] = {}
+    for kind in ENTITY_KINDS:
+        declared = counter.declared[kind]
+        out[kind] = (declared, (declared | counter.referenced[kind]) - declared)
+    kinds_known = set().union(*(counter.declared[k] | counter.referenced[k] for k in ENTITY_KINDS))
+    unknown_declared = counter.declared[UNKNOWN_PROPERTY] - set(counter.kinds)
+    unknown_referenced = counter.referenced[UNKNOWN_PROPERTY] - kinds_known - unknown_declared
+    if unknown_declared or unknown_referenced:
+        out[UNKNOWN_PROPERTY] = (unknown_declared, unknown_referenced)
+    return out
+
+
+def punned_kinds(counter: _Counter) -> dict[str, list[str]]:
+    """The IRIs used as more than one entity kind, with their kinds."""
+    of_kind: dict[str, list[str]] = {}
+    for kind in ENTITY_KINDS:
+        for value in counter.declared[kind] | counter.referenced[kind]:
+            of_kind.setdefault(value, []).append(kind)
+    return {iri: kinds for iri, kinds in of_kind.items() if len(kinds) > 1}
+
+
+def count(quads: list[Any]) -> tuple[_Graph, _Counter]:
+    """Run the counting pass; the graph and the counter keep the evidence (UDR-0261 D2)."""
     graph = _Graph(quads)
     counter = _Counter(graph)
     counter.run()
+    return graph, counter
+
+
+def compute(quads: list[Any]) -> dict[str, Any]:
+    """The CTR-0171 v17 metrics of a parsed file (``vocabulary.read_dataset`` quads)."""
+    graph, counter = count(quads)
 
     buckets = Counter(graph.bucket)
     undeclared, undeclared_cut = _capped(counter.undeclared, "iri")
     unmapped, unmapped_cut = _capped(counter.unmapped, "predicate")
 
-    kinds_known = set().union(*(counter.declared[k] | counter.referenced[k] for k in ENTITY_KINDS))
-    unknown_declared = counter.declared[UNKNOWN_PROPERTY] - set(counter.kinds)
-    entities = []
-    for kind in ENTITY_KINDS:
-        declared = counter.declared[kind]
-        signature = declared | counter.referenced[kind]
-        entities.append(
-            {
-                "kind": kind,
-                "declared": len(declared),
-                "referenced": len(signature - declared),
-                "signature": len(signature),
-            }
-        )
-    unknown_referenced = counter.referenced[UNKNOWN_PROPERTY] - kinds_known - unknown_declared
-    if unknown_declared or unknown_referenced:
-        entities.append(
-            {
-                "kind": UNKNOWN_PROPERTY,
-                "declared": len(unknown_declared),
-                "referenced": len(unknown_referenced),
-                "signature": len(unknown_declared | unknown_referenced),
-            }
-        )
+    entities = [
+        {
+            "kind": kind,
+            "declared": len(declared),
+            "referenced": len(referenced),
+            "signature": len(declared | referenced),
+        }
+        for kind, (declared, referenced) in entity_sets(counter).items()
+    ]
 
     rows = [{"group": group, "kind": kind, "count": counter.axioms[kind]} for group, kind in AXIOM_ROWS]
     rows = [row for row in rows if row["count"]]
@@ -609,12 +670,8 @@ def compute(quads: list[Any]) -> dict[str, Any]:
     declarations = counter.axioms["Declaration"]
     annotation = sum(row["count"] for row in rows if row["group"] == "annotation")
 
-    of_kind: dict[str, list[str]] = {}
-    for kind in ENTITY_KINDS:
-        for value in counter.declared[kind] | counter.referenced[kind]:
-            of_kind.setdefault(value, []).append(kind)
     punned = sorted(
-        ({"iri": iri, "kinds": kinds} for iri, kinds in of_kind.items() if len(kinds) > 1), key=lambda r: r["iri"]
+        ({"iri": iri, "kinds": kinds} for iri, kinds in punned_kinds(counter).items()), key=lambda r: r["iri"]
     )
     individuals = counter.declared["NamedIndividual"] | counter.referenced["NamedIndividual"]
 

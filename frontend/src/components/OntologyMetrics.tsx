@@ -5,10 +5,14 @@
  * inference) from GET /api/ontology/{id}/metrics -- entities (declared / referenced only / signature),
  * the common axioms with Protege's totals, and the triple buckets that always add up to the total.
  * The server does the counting; this pane only shows it. It reloads on every new revision.
+ *
+ * PRP-0281 (CTR-0173 v23, UDR-0261): every non-zero count is a button that opens its evidence -- the saved file as
+ * an expanded TriG listing with the triples of that count highlighted, one group per counted item.
  */
 
 import { Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { type EvidenceRequest, MetricsEvidenceDialog, type MetricsSource } from '@/components/OntologyMetricsEvidence'
 import { compactIri, type PrefixDecl } from '@/lib/ontologyModel'
 
 export interface OntologyMetrics {
@@ -69,8 +73,33 @@ function Section(props: { title: string; children: React.ReactNode }) {
   )
 }
 
-function Num(props: { value: number; strong?: boolean }) {
-  return <td className={`px-2 py-0.5 text-right tabular-nums ${props.strong ? 'font-semibold' : ''}`}>{props.value}</td>
+/** Opens the evidence of one count (PRP-0281). */
+type OpenEvidence = (item: string, title: string) => void
+
+function EvidenceButton(props: { value: number; item: string; title: string; open: OpenEvidence }) {
+  if (props.value === 0) return <>{props.value}</>
+  return (
+    <button
+      type="button"
+      className="tabular-nums underline decoration-zinc-300 decoration-dotted underline-offset-2 hover:text-sky-700"
+      title={`Show the evidence for ${props.title}`}
+      data-evidence={props.item}
+      onClick={() => props.open(props.item, props.title)}>
+      {props.value}
+    </button>
+  )
+}
+
+function Num(props: { value: number; strong?: boolean; item?: string; title?: string; open?: OpenEvidence }) {
+  return (
+    <td className={`px-2 py-0.5 text-right tabular-nums ${props.strong ? 'font-semibold' : ''}`}>
+      {props.item && props.open ? (
+        <EvidenceButton value={props.value} item={props.item} title={props.title ?? props.item} open={props.open} />
+      ) : (
+        props.value
+      )}
+    </td>
+  )
 }
 
 export function OntologyMetricsPane(props: {
@@ -83,6 +112,18 @@ export function OntologyMetricsPane(props: {
   const [metrics, setMetrics] = useState<OntologyMetrics | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [evidence, setEvidence] = useState<EvidenceRequest | null>(null)
+  // The listing of the current revision, kept between clicks (PRP-0281).
+  const [source, setSource] = useState<MetricsSource | null>(null)
+  const open = useCallback<OpenEvidence>((item, title) => setEvidence({ item, title }), [])
+  const onSource = useCallback((next: MetricsSource | null) => setSource(next), [])
+
+  useEffect(() => {
+    // A new revision (or ontology) has a new listing.
+    void ontologyId
+    void revision
+    setSource(null)
+  }, [ontologyId, revision])
 
   useEffect(() => {
     if (!ontologyId) {
@@ -163,19 +204,55 @@ export function OntologyMetricsPane(props: {
             </tr>
           </thead>
           <tbody>
-            {metrics.entities.map((row) => (
-              <tr key={row.kind} className="border-t">
-                <td className="px-2 py-0.5">{ENTITY_LABELS[row.kind] ?? row.kind}</td>
-                <Num value={row.declared} />
-                <Num value={row.referenced} />
-                <Num value={row.signature} />
-              </tr>
-            ))}
+            {metrics.entities.map((row) => {
+              const label = ENTITY_LABELS[row.kind] ?? row.kind
+              return (
+                <tr key={row.kind} className="border-t">
+                  <td className="px-2 py-0.5">{label}</td>
+                  <Num
+                    value={row.declared}
+                    item={`entities:${row.kind}:declared`}
+                    title={`${label}, declared`}
+                    open={open}
+                  />
+                  <Num
+                    value={row.referenced}
+                    item={`entities:${row.kind}:referenced`}
+                    title={`${label}, referenced only`}
+                    open={open}
+                  />
+                  <Num
+                    value={row.signature}
+                    item={`entities:${row.kind}:signature`}
+                    title={`${label}, signature`}
+                    open={open}
+                  />
+                </tr>
+              )
+            })}
             <tr className="border-t font-semibold">
               <td className="px-2 py-0.5">Total</td>
-              <Num value={totals.declared} strong />
-              <Num value={totals.referenced} strong />
-              <Num value={totals.signature} strong />
+              <Num
+                value={totals.declared}
+                strong
+                item="entities:total:declared"
+                title="Entities, declared"
+                open={open}
+              />
+              <Num
+                value={totals.referenced}
+                strong
+                item="entities:total:referenced"
+                title="Entities, referenced only"
+                open={open}
+              />
+              <Num
+                value={totals.signature}
+                strong
+                item="entities:total:signature"
+                title="Entities, signature"
+                open={open}
+              />
             </tr>
           </tbody>
         </table>
@@ -196,33 +273,58 @@ export function OntologyMetricsPane(props: {
                 ...rows.map((row) => (
                   <tr key={row.kind} className="border-t">
                     <td className="px-2 py-0.5 pl-4">{row.kind}</td>
-                    <Num value={row.count} />
+                    <Num value={row.count} item={`axiom:${row.kind}`} title={row.kind} open={open} />
                   </tr>
                 )),
               ]
             })}
             <tr className="border-t-2">
               <td className="px-2 py-0.5 pt-2">Logical axioms</td>
-              <Num value={a.logical} strong />
+              <Num value={a.logical} strong item="axioms:logical" title="Logical axioms" open={open} />
             </tr>
             <tr className="border-t">
               <td className="px-2 py-0.5">Declarations</td>
-              <Num value={a.declarations} strong />
+              <Num value={a.declarations} strong item="axioms:declarations" title="Declarations" open={open} />
             </tr>
             <tr className="border-t">
               <td className="px-2 py-0.5">Annotation axioms</td>
-              <Num value={a.annotation} strong />
+              <Num value={a.annotation} strong item="axioms:annotation" title="Annotation axioms" open={open} />
             </tr>
             <tr className="border-t font-semibold">
               <td className="px-2 py-0.5">Axioms</td>
-              <Num value={a.total} strong />
+              <Num value={a.total} strong item="axioms:total" title="Axioms" open={open} />
             </tr>
           </tbody>
         </table>
         <p className="text-zinc-500">
-          Anonymous class expressions: {a.anonymous_class_expressions}
-          {a.axiom_annotations > 0 && ` · Annotated axioms: ${a.axiom_annotations}`} · Ontology annotations:{' '}
-          {metrics.ontology.annotations} · Imports: {metrics.ontology.imports}
+          Anonymous class expressions:{' '}
+          <EvidenceButton
+            value={a.anonymous_class_expressions}
+            item="expressions"
+            title="Anonymous class expressions"
+            open={open}
+          />
+          {a.axiom_annotations > 0 && (
+            <>
+              {' '}
+              · Annotated axioms:{' '}
+              <EvidenceButton
+                value={a.axiom_annotations}
+                item="annotated_axioms"
+                title="Annotated axioms"
+                open={open}
+              />
+            </>
+          )}{' '}
+          · Ontology annotations:{' '}
+          <EvidenceButton
+            value={metrics.ontology.annotations}
+            item="ontology:annotations"
+            title="Ontology annotations"
+            open={open}
+          />{' '}
+          · Imports:{' '}
+          <EvidenceButton value={metrics.ontology.imports} item="ontology:imports" title="Imports" open={open} />
         </p>
       </Section>
 
@@ -231,23 +333,23 @@ export function OntologyMetricsPane(props: {
           <tbody>
             <tr>
               <td className="px-2 py-0.5">In axioms</td>
-              <Num value={t.in_axioms} />
+              <Num value={t.in_axioms} item="triples:in_axioms" title="Triples in axioms" open={open} />
             </tr>
             <tr className="border-t">
               <td className="px-2 py-0.5">Ontology header</td>
-              <Num value={t.header} />
+              <Num value={t.header} item="triples:header" title="Ontology header triples" open={open} />
             </tr>
             <tr className="border-t">
               <td className="px-2 py-0.5">Undeclared property (no OWL kind)</td>
-              <Num value={t.undeclared} />
+              <Num value={t.undeclared} item="triples:undeclared" title="Undeclared property triples" open={open} />
             </tr>
             <tr className="border-t">
               <td className="px-2 py-0.5">Not mapped</td>
-              <Num value={t.unmapped} />
+              <Num value={t.unmapped} item="triples:unmapped" title="Not mapped triples" open={open} />
             </tr>
             <tr className="border-t-2 font-semibold">
               <td className="px-2 py-0.5">Triples</td>
-              <Num value={t.total} strong />
+              <Num value={t.total} strong item="triples:total" title="Triples" open={open} />
             </tr>
           </tbody>
         </table>
@@ -263,7 +365,17 @@ export function OntologyMetricsPane(props: {
             <ul className="pl-4">
               {t.undeclared_properties.map((row) => (
                 <li key={row.iri} title={row.iri}>
-                  {short(row.iri)} <span className="text-zinc-500">({row.count})</span>
+                  {short(row.iri)}{' '}
+                  <span className="text-zinc-500">
+                    (
+                    <EvidenceButton
+                      value={row.count}
+                      item={`undeclared:${row.iri}`}
+                      title={short(row.iri)}
+                      open={open}
+                    />
+                    )
+                  </span>
                 </li>
               ))}
             </ul>
@@ -275,7 +387,17 @@ export function OntologyMetricsPane(props: {
             <ul className="pl-4">
               {t.unmapped_predicates.map((row) => (
                 <li key={row.predicate} title={row.predicate}>
-                  {short(row.predicate)} <span className="text-zinc-500">({row.count})</span>
+                  {short(row.predicate)}{' '}
+                  <span className="text-zinc-500">
+                    (
+                    <EvidenceButton
+                      value={row.count}
+                      item={`unmapped:${row.predicate}`}
+                      title={`${short(row.predicate)} (not mapped)`}
+                      open={open}
+                    />
+                    )
+                  </span>
                 </li>
               ))}
             </ul>
@@ -288,7 +410,13 @@ export function OntologyMetricsPane(props: {
         <Section title="Notes">
           {metrics.notes.undeclared_individuals > 0 && (
             <p>
-              {metrics.notes.undeclared_individuals} individual
+              <EvidenceButton
+                value={metrics.notes.undeclared_individuals}
+                item="notes:undeclared_individuals"
+                title="Typed-only individuals"
+                open={open}
+              />{' '}
+              individual
               {metrics.notes.undeclared_individuals === 1 ? ' is' : 's are'} typed but not declared as
               owl:NamedIndividual.
             </p>
@@ -299,13 +427,33 @@ export function OntologyMetricsPane(props: {
               <ul className="pl-4">
                 {metrics.notes.punned.map((row) => (
                   <li key={row.iri} title={row.iri}>
-                    {short(row.iri)} <span className="text-zinc-500">({row.kinds.join(', ')})</span>
+                    <button
+                      type="button"
+                      className="underline decoration-zinc-300 decoration-dotted underline-offset-2 hover:text-sky-700"
+                      title={`Show the evidence for ${short(row.iri)}`}
+                      data-evidence={`punned:${row.iri}`}
+                      onClick={() => open(`punned:${row.iri}`, `${short(row.iri)} (${row.kinds.join(', ')})`)}>
+                      {short(row.iri)}
+                    </button>{' '}
+                    <span className="text-zinc-500">({row.kinds.join(', ')})</span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
         </Section>
+      )}
+
+      {evidence && (
+        <MetricsEvidenceDialog
+          ontologyId={ontologyId}
+          request={evidence}
+          dirty={props.dirty}
+          prefixes={props.prefixes}
+          source={source}
+          onSource={onSource}
+          onClose={() => setEvidence(null)}
+        />
       )}
     </div>
   )
