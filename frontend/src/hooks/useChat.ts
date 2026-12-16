@@ -408,49 +408,57 @@ export function useChat(options?: UseChatOptions) {
    * Persist a finished turn. Retries a 5xx / network failure with SAVE_RETRY_DELAYS_MS;
    * a 4xx is final. Always reports completion so the session list refreshes.
    */
-  const persistTurn = useCallback(async (threadId: string, saveMessages: Record<string, unknown>[]) => {
-    // The pending folder rides along only while it is pending (PRP-0196): it matters
-    // when this save creates the record because the init call failed; an append to an
-    // existing record ignores it server-side (UDR-0178 D6).
-    const folderId = initFolderIdRef.current
-    const body = JSON.stringify(folderId ? { messages: saveMessages, folder_id: folderId } : { messages: saveMessages })
-    const url = `/api/sessions/${threadId}/messages`
-    let saved = false
-    try {
-      for (let attempt = 0; ; attempt++) {
-        let retryable = true
-        try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body,
-          })
-          if (res.ok) {
-            saved = true
-            break
+  const persistTurn = useCallback(
+    async (threadId: string, saveMessages: Record<string, unknown>[], excludeFromContext = false) => {
+      // The pending folder rides along only while it is pending (PRP-0196): it matters
+      // when this save creates the record because the init call failed; an append to an
+      // existing record ignores it server-side (UDR-0178 D6).
+      const folderId = initFolderIdRef.current
+      const body = JSON.stringify({
+        messages: saveMessages,
+        ...(folderId ? { folder_id: folderId } : {}),
+        // A side question (PRP-0283, UDR-0263 D5): the saved question's turn is out of context.
+        ...(excludeFromContext ? { exclude_from_context: true } : {}),
+      })
+      const url = `/api/sessions/${threadId}/messages`
+      let saved = false
+      try {
+        for (let attempt = 0; ; attempt++) {
+          let retryable = true
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body,
+            })
+            if (res.ok) {
+              saved = true
+              break
+            }
+            retryable = res.status >= 500
+          } catch {
+            // network error -> retryable
           }
-          retryable = res.status >= 500
-        } catch {
-          // network error -> retryable
+          if (!retryable || attempt >= SAVE_RETRY_DELAYS_MS.length) break
+          if (!savingRef.current) {
+            savingRef.current = true
+            // Nothing keeps focus under the lock (the composer would still take Enter).
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+          }
+          setSaveRetry({ attempt: attempt + 1, total: SAVE_RETRY_DELAYS_MS.length })
+          await sleep(SAVE_RETRY_DELAYS_MS[attempt])
         }
-        if (!retryable || attempt >= SAVE_RETRY_DELAYS_MS.length) break
-        if (!savingRef.current) {
-          savingRef.current = true
-          // Nothing keeps focus under the lock (the composer would still take Enter).
-          if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-        }
-        setSaveRetry({ attempt: attempt + 1, total: SAVE_RETRY_DELAYS_MS.length })
-        await sleep(SAVE_RETRY_DELAYS_MS[attempt])
+      } finally {
+        savingRef.current = false
+        setSaveRetry(null)
       }
-    } finally {
-      savingRef.current = false
-      setSaveRetry(null)
-    }
-    if (!saved) {
-      onPersistErrorRef.current?.('This reply could not be saved. It will be missing after a reload.')
-    }
-    onStreamCompleteRef.current?.()
-  }, [])
+      if (!saved) {
+        onPersistErrorRef.current?.('This reply could not be saved. It will be missing after a reload.')
+      }
+      onStreamCompleteRef.current?.()
+    },
+    [],
+  )
 
   /**
    * Answer to 409 history_changed (PRP-0245, UDR-0226 D6): this tab's list no longer matches the
@@ -532,7 +540,13 @@ export function useChat(options?: UseChatOptions) {
         if (res.ok) {
           const data = (await res.json()) as Record<string, unknown>
           if (threadIdRef.current !== threadId) return
-          setMessages(convertMafMessages((data.messages as Record<string, unknown>[]) ?? [], data.translations))
+          setMessages(
+            convertMafMessages(
+              (data.messages as Record<string, unknown>[]) ?? [],
+              data.translations,
+              data.context_excluded,
+            ),
+          )
           setVersionPoints(parseVersionPoints(data.version_points))
           onStreamCompleteRef.current?.()
           return
@@ -542,6 +556,47 @@ export function useChat(options?: UseChatOptions) {
         // fall through
       }
       onPersistErrorRef.current?.('The version could not be shown. Please try again.')
+    },
+    [recoverIfHistoryChanged],
+  )
+
+  /**
+   * Put a turn -- a question and its answer -- out of the context, or back in (PRP-0283, UDR-0263 D4). Either
+   * message of the turn may be given; the server records the question. The chat keeps the turn either way.
+   */
+  const setTurnContext = useCallback(
+    async (messageId: string, excluded: boolean) => {
+      if (savingRef.current || abortRef.current) return
+      const threadId = threadIdRef.current
+      const current = messagesRef.current
+      let idx = current.findIndex((m) => m.id === messageId)
+      while (idx >= 0 && current[idx].role !== 'user') idx--
+      if (idx < 0) return
+      const question = current[idx]
+      try {
+        const res = await fetch(`/api/sessions/${threadId}/context`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ index: idx, expected_id: question.id, excluded }),
+        })
+        if (res.ok) {
+          if (threadIdRef.current !== threadId) return
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === question.id ? { ...m, outOfContext: excluded || undefined, localId: undefined } : m,
+            ),
+          )
+          return
+        }
+        if (await recoverIfHistoryChanged(res)) return
+      } catch {
+        // fall through
+      }
+      onPersistErrorRef.current?.(
+        excluded
+          ? 'This turn could not be excluded from the context. Please try again.'
+          : 'This turn could not be included in the context. Please try again.',
+      )
     },
     [recoverIfHistoryChanged],
   )
@@ -579,6 +634,12 @@ export function useChat(options?: UseChatOptions) {
          * value (null: the new, still empty version) is anchored on the question, or on the answer of a regenerate.
          */
         versionAnchorFrom?: string | null
+        /**
+         * A turn out of context (PRP-0283, UDR-0263 D5): the run is sent with AG-UI `state.exclude_from_context`
+         * (no memory extraction, no automatic title) and saved with `exclude_from_context`. A side question, and a
+         * regenerate, a retry or an edit of a turn that is out of context.
+         */
+        excludeFromContext?: boolean
       },
       // `committed` is true once the AG-UI stream emitted its first event (the turn
       // is live server-side); `success` is the pre-PRP-0110 stream-completed flag.
@@ -591,6 +652,7 @@ export function useChat(options?: UseChatOptions) {
         createdAt: new Date().toISOString(),
         ...(options?.images && options.images.length > 0 ? { images: options.images } : {}),
         ...(options?.mcpAppSource ? { mcpAppSource: options.mcpAppSource } : {}),
+        ...(options?.excludeFromContext ? { outOfContext: true } : {}),
       }
 
       // A human-in-the-loop answer CONTINUES the run that paused (v0.117.1), so it continues
@@ -721,6 +783,7 @@ export function useChat(options?: UseChatOptions) {
         const aguiState: Record<string, unknown> = {}
         if (temporaryRef.current) aguiState.temporary = true
         if (options?.withoutWebSearch) aguiState.web_search = false
+        if (options?.excludeFromContext) aguiState.exclude_from_context = true
         // Declarative Workflow run-target (PRP-0118, CTR-0009, UDR-0101 D5). When set,
         // the backend streams the compiled workflow instead of the active agent; each
         // node's model + options come from its referenced Prompt agent (UDR-0101 D7).
@@ -1326,7 +1389,7 @@ export function useChat(options?: UseChatOptions) {
             // Awaited (PRP-0174): the next turn's history is read from this save, so the
             // chat stays busy -- and is locked while a failed save is retried -- until it
             // is on disk or has definitively failed.
-            await persistTurn(threadIdRef.current, saveMessages)
+            await persistTurn(threadIdRef.current, saveMessages, options?.excludeFromContext === true)
           }
         }
       } catch (error) {
@@ -1430,6 +1493,8 @@ export function useChat(options?: UseChatOptions) {
         workflowResume?: Record<string, unknown>
         /** A View's `ui/message` (PRP-0240): the tool name shown on the user bubble. */
         mcpAppSource?: string
+        /** A side question (PRP-0283): kept in the chat, out of the context of later turns. */
+        excludeFromContext?: boolean
       },
     ): Promise<boolean> => {
       // Nothing to send -> report "committed" so the composer does not try to
@@ -1444,6 +1509,7 @@ export function useChat(options?: UseChatOptions) {
         skipUserMessage: opts?.skipUserMessage,
         workflowResume: opts?.workflowResume,
         mcpAppSource: opts?.mcpAppSource,
+        ...(opts?.excludeFromContext ? { excludeFromContext: true } : {}),
       })
       if (!committed) {
         hadPrecommitFailureRef.current = true
@@ -1476,6 +1542,7 @@ export function useChat(options?: UseChatOptions) {
         images: failed.images,
         // A failed first question of a version keeps its Versions bar (PRP-0282).
         versionAnchorFrom: failed.id,
+        ...(failed.outOfContext ? { excludeFromContext: true } : {}),
       })
       if (!committed) {
         hadPrecommitFailureRef.current = true
@@ -1505,7 +1572,12 @@ export function useChat(options?: UseChatOptions) {
       // before_run reads the file (otherwise the run could read the old turns). A refused request stops the edit.
       if (!(await startVersion(idx))) return
 
-      await streamResponse(newContent, truncated, { ...images, versionAnchorFrom: null })
+      // An edited question out of context stays out of context (UDR-0263 D5).
+      await streamResponse(newContent, truncated, {
+        ...images,
+        versionAnchorFrom: null,
+        ...(current[idx].outOfContext ? { excludeFromContext: true } : {}),
+      })
     },
     [streamResponse, startVersion],
   )
@@ -1519,9 +1591,11 @@ export function useChat(options?: UseChatOptions) {
 
       // Find the preceding user message
       let userContent = ''
+      let outOfContext = false
       for (let i = idx - 1; i >= 0; i--) {
         if (current[i].role === 'user') {
           userContent = current[i].content
+          outOfContext = current[i].outOfContext === true
           break
         }
       }
@@ -1539,6 +1613,7 @@ export function useChat(options?: UseChatOptions) {
         skipUserMessage: true,
         versionAnchorFrom: null,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
+        ...(outOfContext ? { excludeFromContext: true } : {}),
       })
     },
     [streamResponse, startVersion],
@@ -1569,6 +1644,7 @@ export function useChat(options?: UseChatOptions) {
         // The question of a version that was not saved keeps its Versions bar (PRP-0282).
         versionAnchorFrom: user.id,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
+        ...(user.outOfContext ? { excludeFromContext: true } : {}),
       })
     },
     [streamResponse, regenerateAssistantMessage],
@@ -1821,6 +1897,8 @@ export function useChat(options?: UseChatOptions) {
     /** Where versions of the conversation part (PRP-0282): one Versions bar each. */
     versionPoints,
     selectVersion,
+    /** Put a turn out of the context or back in (PRP-0283). */
+    setTurnContext,
     /** A failed save is being retried; the chat is locked meanwhile (UDR-0156 D4). */
     saveRetry,
     sendMessage,

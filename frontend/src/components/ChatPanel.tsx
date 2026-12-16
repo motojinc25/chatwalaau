@@ -279,6 +279,7 @@ export function ChatPanel({
     isLoading,
     versionPoints,
     selectVersion,
+    setTurnContext,
     saveRetry,
     sendMessage,
     runDirectTurn,
@@ -372,6 +373,42 @@ export function ChatPanel({
     }
     return { byAnchor, atEnd }
   }, [versionPoints])
+
+  // Turns out of context (PRP-0283, UDR-0263 D1): a turn is a question and the messages up to the next question; it
+  // is out when its question is. A turn that holds a discussion message cannot be excluded (D7).
+  const contextTurns = useMemo(() => {
+    const out = new Set<string>()
+    const fixed = new Set<string>()
+    let turn: string[] = []
+    let excluded = false
+    let discussionTurn = false
+    const close = () => {
+      for (const id of turn) {
+        if (excluded) out.add(id)
+        if (discussionTurn) fixed.add(id)
+      }
+    }
+    for (const m of messages) {
+      if (m.role === 'user') {
+        close()
+        turn = []
+        excluded = m.outOfContext === true
+        discussionTurn = false
+      }
+      if (turn.length === 0 && m.role !== 'user') {
+        // Before the first question: no turn, always in context.
+        fixed.add(m.id)
+        continue
+      }
+      turn.push(m.id)
+      if (m.discussion) discussionTurn = true
+    }
+    close()
+    return { out, fixed }
+  }, [messages])
+
+  // The composer's Side question toggle (PRP-0283, UDR-0263 D5): applies to the next send only.
+  const [sideQuestion, setSideQuestion] = useState(false)
 
   const selectionTraces = useMemo(() => {
     const rows = new Map<string, ReactNode>()
@@ -846,7 +883,8 @@ export function ChatPanel({
       // A workflow send opens its own run canvas (CTR-0187, UDR-0106 D12); the graph is
       // fetched from the document so it renders before the first node event arrives.
       if (selectedWorkflowId) canvas.beginRun(selectedWorkflowId, wfTarget?.name ?? selectedWorkflowId)
-      const pending = sendMessage(content, images)
+      const pending = sendMessage(content, images, sideQuestion ? { excludeFromContext: true } : undefined)
+      if (sideQuestion) setSideQuestion(false)
       clearAttachments()
       // PRP-0058 UX-2: user-send is the strongest "follow output" intent.
       // Force-resume autoscroll so the new user message + assistant stream
@@ -864,6 +902,7 @@ export function ChatPanel({
       canvas,
       discussionWaiting,
       discussion.respond,
+      sideQuestion,
     ],
   )
   const composerBusy = isLoading || discussionPhaseRunning
@@ -1007,6 +1046,9 @@ export function ChatPanel({
                     onEditAssistant={msg.discussion ? undefined : editAssistantMessage}
                     onRegenerateAssistant={msg.discussion ? undefined : regenerateAssistantMessage}
                     onDelete={msg.discussion ? undefined : deleteMessage}
+                    outOfContext={contextTurns.out.has(msg.id)}
+                    onSetContext={contextTurns.fixed.has(msg.id) || msg.failed ? undefined : setTurnContext}
+                    contextDisabled={isLoading || !!saveRetry || discussionPhaseRunning}
                     onBranch={onBranchFromMessage}
                     translateThreadId={msg.discussion ? undefined : threadId}
                     onTranslations={handleTranslations}
@@ -1168,6 +1210,13 @@ export function ChatPanel({
               placeholder={composerPlaceholder}
               maxChars={composerMaxChars}
               maxCharsLabel="discussion input"
+              // A side question (PRP-0283): not for a workflow (it reads the last turn only), a discussion's input
+              // or Live.
+              sideQuestion={
+                selectedWorkflowId || discussionWaiting || liveActive
+                  ? undefined
+                  : { on: sideQuestion, onToggle: () => setSideQuestion((v) => !v) }
+              }
             />
           </div>
         </div>

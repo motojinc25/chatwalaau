@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.auth import Identity, roles, verify_api_key
 from app.core.config import settings
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import index_store, translation, versions
+from app.session import context_turns, index_store, translation, versions
 from app.session.bundle import BundleValidationError, import_bundle, write_export_bundle
 from app.session.storage import (
     DEFAULT_FOLDER_COLOR,
@@ -898,6 +898,9 @@ class SaveMessagesRequest(BaseModel):
     # PRP-0196 / UDR-0178 D6: read ONLY when this save creates the record (the SPA's
     # init call failed); an append to an existing record ignores it.
     folder_id: str | None = None
+    # PRP-0283 / UDR-0263 D5: a side question. The first new question's turn is saved out of context, and no plain
+    # title is taken from it.
+    exclude_from_context: bool = False
 
 
 def _to_maf_message_dict(msg: SaveMessageItem) -> dict[str, Any]:
@@ -1005,10 +1008,12 @@ async def save_messages(
         data["image_count"] = _count_images(existing)
         # Here and not in truncate: an assistant edit truncates and saves the same id again.
         versions.prune(data)
+        context_turns.prune(data)
         translation.prune(data)
+        side_question = context_turns.mark_first_question(data, fresh) if body.exclude_from_context else None
         if not data.get("title"):
             for m in fresh:
-                if m["role"] == "user":
+                if m["role"] == "user" and (side_question is None or m.get("message_id") != side_question):
                     data["title"] = _message_text(m)[:100]
                     break
         return True
@@ -1023,6 +1028,9 @@ async def save_messages(
     assert data is not None  # create= guarantees a record
     for folder_id in created_in_folder:
         _touch_initial_folder(folder_id)
+    if body.exclude_from_context:
+        # A harness agent cannot forget one turn of its own conversation (UDR-0263 D3).
+        await _reset_harness_conversation(thread_id, reason="context_changed")
     logger.info("Saved %d messages to session %s via API", len(new_message_dicts), thread_id)
     return {"status": "saved", "thread_id": thread_id, "message_count": data["message_count"]}
 
@@ -1140,6 +1148,7 @@ async def truncate_session(thread_id: str, body: TruncateRequest) -> dict[str, A
         data["updated_at"] = datetime.now(UTC).isoformat()
         # A point whose parent went with the cut goes too (UDR-0262 D9).
         versions.prune(data)
+        context_turns.prune(data)
         logger.info("Truncated session %s from index %d", thread_id, body.delete_from)
         return True
 
@@ -1182,6 +1191,7 @@ async def delete_message(thread_id: str, index: int, expected_id: str | None = N
         data["image_count"] = _count_images(messages)
         data["updated_at"] = datetime.now(UTC).isoformat()
         versions.prune(data)
+        context_turns.prune(data)
         translation.prune(data)
         return True
 
@@ -1321,6 +1331,7 @@ async def replace_turn(thread_id: str, index: int, body: ReplaceTurnRequest) -> 
         data["image_count"] = _count_images(data["messages"])
         data["updated_at"] = datetime.now(UTC).isoformat()
         versions.prune(data)
+        context_turns.prune(data)
         translation.prune(data)
         return True
 
@@ -1424,6 +1435,64 @@ async def select_version(thread_id: str, body: SelectVersionRequest) -> dict[str
     return _with_version_points(data)
 
 
+class ContextTurnRequest(BaseModel):
+    """Put a turn -- a question and its answer -- out of the context or back in (PRP-0283, CTR-0015 v11)."""
+
+    # The SPA position of the turn's question (user and assistant messages only).
+    index: int = Field(..., ge=0)
+    # The tab's id for that question: another stored id refuses the request (history_changed).
+    expected_id: str = Field(..., min_length=1, max_length=200)
+    excluded: bool
+
+
+@router.post("/{thread_id}/context", dependencies=[Depends(_owned)])
+async def set_context_turn(thread_id: str, body: ContextTurnRequest) -> dict[str, Any]:
+    """Exclude a turn from the model's context or include it again; the chat keeps it either way (UDR-0263 D4).
+
+    One locked write adds or removes the question's id in ``context_excluded``. 409 history_changed on a stale tab,
+    409 discussion_active during a discussion, 422 not_a_question / discussion_turn.
+    """
+    changed = False
+
+    def mark(data: dict[str, Any]) -> bool:
+        nonlocal changed
+        _refuse_open_discussion(data)
+        try:
+            changed = context_turns.set_turn(data, body.index, body.expected_id, body.excluded)
+        except context_turns.ContextConflict as exc:
+            raise _history_changed() from exc
+        except context_turns.NotAQuestion as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "not_a_question", "message": "Only a question and its answer can be excluded."},
+            ) from exc
+        except context_turns.DiscussionTurn as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "discussion_turn", "message": "A turn of an AI discussion cannot be excluded."},
+            ) from exc
+        if not changed:
+            return False
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    data = _update_session_or_error(thread_id, mark)
+    if changed:
+        logger.info(
+            "%s a turn %s the context of session %s",
+            "Excluded" if body.excluded else "Included",
+            "from" if body.excluded else "in",
+            thread_id,
+        )
+        # A harness agent cannot forget or recall one turn of its own conversation (UDR-0263 D3, UDR-0119 D11).
+        await _reset_harness_conversation(thread_id, reason="context_changed")
+    return {
+        "status": "changed" if changed else "unchanged",
+        "thread_id": thread_id,
+        "context_excluded": data.get(context_turns.KEY) or [],
+    }
+
+
 class ForkRequest(BaseModel):
     up_to_index: int
 
@@ -1486,6 +1555,10 @@ async def fork_session(
     translations = translation.kept_translations(data, forked_messages)
     if translations:
         new_data["translations"] = rewrite_upload_refs(translations, thread_id, new_thread_id)
+    # The turns out of context among the copied questions stay out (PRP-0283, UDR-0263 D7).
+    excluded = context_turns.for_copy(data, forked_messages)
+    if excluded:
+        new_data[context_turns.KEY] = excluded
     cursor = data.get("memory_extracted_index")
     if isinstance(cursor, int) and not isinstance(cursor, bool):
         user_turns = sum(1 for m in forked_messages if m.get("role") == "user")
@@ -1583,7 +1656,8 @@ async def regenerate_session_title(thread_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="temporary chats are not titled")
 
     data = _read_session_or_404(thread_id)
-    messages = data.get("messages") or []
+    # PRP-0283 (UDR-0263 D6): the turns out of context are not material for a title, in either mode.
+    messages = context_turns.in_context(data)
 
     if settings.session_title_mode == "llm":
         from app.background import dispatch as dispatch_background

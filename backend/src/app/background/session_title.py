@@ -367,7 +367,10 @@ async def run_session_title_regenerate_task(ctx: dict[str, Any]) -> None:
     data = read_session_json(thread_id)
     if data is None:
         return  # deleted between dispatch and run
-    conversation = build_regeneration_window(data.get("messages") or [])
+    # PRP-0283 (UDR-0263 D6): the turns out of context are not material for the title.
+    from app.session.context_turns import in_context
+
+    conversation = build_regeneration_window(in_context(data))
 
     title = ""
     if conversation:

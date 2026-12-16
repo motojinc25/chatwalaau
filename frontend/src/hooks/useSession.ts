@@ -111,8 +111,16 @@ function normalizeFolders(data: unknown): SessionFolder[] {
  * MAF stores: { role, contents: [{ type: "text", text: "..." }] }
  * Legacy sessions may use "text_content" / "reasoning_content" type names.
  */
-export function convertMafMessages(mafMessages: Record<string, unknown>[], translations?: unknown): ChatMessage[] {
+export function convertMafMessages(
+  mafMessages: Record<string, unknown>[],
+  translations?: unknown,
+  contextExcluded?: unknown,
+): ChatMessage[] {
   const result: ChatMessage[] = []
+  // The questions whose turns are out of context, beside the messages (CTR-0014 v12, UDR-0263 D1).
+  const outOfContext = new Set(
+    Array.isArray(contextExcluded) ? contextExcluded.filter((id): id is string => typeof id === 'string') : [],
+  )
   // Beside the messages, keyed by message id (CTR-0295, UDR-0254 D1).
   const pagesById = (translations && typeof translations === 'object' ? translations : {}) as Record<string, unknown>
   for (const msg of mafMessages) {
@@ -179,6 +187,7 @@ export function convertMafMessages(mafMessages: Record<string, unknown>[], trans
       createdAt: new Date().toISOString(),
       ...(pages.length > 0 ? { translations: pages } : {}),
       ...(storedId ? {} : { localId: true }),
+      ...(role === 'user' && storedId && outOfContext.has(storedId) ? { outOfContext: true } : {}),
       ...(reasoningBlocks.length > 0 ? { reasoningBlocks } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -283,7 +292,7 @@ export async function fetchSessionMessages(threadId: string, signal?: AbortSigna
         const harnessProject = typeof data.harness_project === 'string' ? data.harness_project : null
         return {
           status: 'ok',
-          messages: convertMafMessages(data.messages ?? [], data.translations),
+          messages: convertMafMessages(data.messages ?? [], data.translations, data.context_excluded),
           versionPoints: parseVersionPoints(data.version_points),
           folderId,
           harnessProject,

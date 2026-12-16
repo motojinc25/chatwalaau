@@ -262,6 +262,9 @@ export interface ChatMessage {
   translations?: AnswerTranslation[]
   /** The stored message has no id (Teams, the OpenAI API, old chats): `id` is this tab's own. */
   localId?: boolean
+  /** Set on a QUESTION whose turn is out of context (PRP-0283, UDR-0263 D1): kept in the chat, not read by the
+   *  model. The answer follows its question; stored beside the messages as `context_excluded`. */
+  outOfContext?: boolean
   toolCalls?: ToolCall[]
   reasoningBlocks?: ReasoningBlock[]
   activityLog?: ActivityEntry[]

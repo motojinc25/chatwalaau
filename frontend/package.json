@@ -1,6 +1,6 @@
 {
   "name": "chatwalaau-ui",
-  "version": "0.238.0",
+  "version": "0.239.0",
   "type": "module",
   "engines": {
     "node": ">=20.19.0"

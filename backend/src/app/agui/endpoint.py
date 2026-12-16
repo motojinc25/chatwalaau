@@ -2743,7 +2743,9 @@ async def _stream_with_reasoning(
         # fails the turn. Gated by SESSION_TITLE_MODE=llm; the default "truncate"
         # dispatches nothing (byte-for-byte pre-PRP-0077 behavior). The SSE
         # grammar is unchanged -- no event is emitted for the title.
-        if settings.session_title_mode == "llm" and not temporary and is_first_turn:
+        # PRP-0283 (UDR-0263 D6): a side question stays out of the title and the user memory.
+        out_of_context = _excluded_from_context(request_body)
+        if settings.session_title_mode == "llm" and not temporary and is_first_turn and not out_of_context:
             assistant_text = "".join(assistant_text_parts).strip()
             user_text = _first_user_text(request_body.messages)
             if user_text and assistant_text:
@@ -2772,7 +2774,7 @@ async def _stream_with_reasoning(
         # a cheap no-op. Fire-and-forget and error-isolated, like the title task.
         # Default OFF (USER_MEMORY_EXTRACTION=false) dispatches nothing --
         # byte-for-byte Phase 1 behavior.
-        if settings.user_profile_enabled and settings.user_memory_extraction and not temporary:
+        if settings.user_profile_enabled and settings.user_memory_extraction and not temporary and not out_of_context:
             from app.background import dispatch as _dispatch_background
 
             _dispatch_background(
@@ -2792,6 +2794,11 @@ async def _stream_with_reasoning(
             thread_id=thread_id,
         )
     )
+
+
+def _excluded_from_context(request_body: AGUIRequest) -> bool:
+    """True for a run sent as a side question: ``state.exclude_from_context`` (CTR-0009 v32, UDR-0263 D5)."""
+    return (request_body.state or {}).get("exclude_from_context") is True
 
 
 def _stream_lane(request_body: AGUIRequest) -> str:

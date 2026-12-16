@@ -21,6 +21,7 @@ from agent_framework import (
 )
 
 from app.core.config import settings
+from app.session import context_turns
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +183,8 @@ class FileHistoryProvider(HistoryProvider):
 
         # PRP-0279 (UDR-0259 D3): replacing a turn, the model sees only what came before its question.
         raw_messages = history_before(data.get("messages", []), _replace_turn_question.get())
+        # PRP-0283 (UDR-0263 D2): turns out of context stay in the chat but are not read; the turn being answered is.
+        raw_messages = context_turns.filter_history(raw_messages, context_turns.excluded_ids(data))
         if not raw_messages:
             return
 

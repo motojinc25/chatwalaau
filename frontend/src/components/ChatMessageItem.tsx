@@ -8,6 +8,8 @@ import {
   ChevronsUpDown,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileText as FileTextIcon,
   GitBranch,
   GlobeLock,
@@ -144,6 +146,12 @@ interface ChatMessageItemProps {
   /** The chat whose answers can be translated (CTR-0296, PRP-0274); absent = no Translate. */
   translateThreadId?: string
   onTranslations?: UpdateTranslations
+  /** This message's turn is out of context (PRP-0283, CTR-0018 v7): drawn dimmed, its question badged. */
+  outOfContext?: boolean
+  /** Put this message's turn -- its question and answer -- out of the context or back in; absent = not offered. */
+  onSetContext?: (messageId: string, excluded: boolean) => void
+  /** The context action is shown but cannot be used now (a reply streams, a save is retried, a discussion runs). */
+  contextDisabled?: boolean
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -435,6 +443,9 @@ function ChatMessageItemImpl({
   onOpenWorkflowCanvas,
   translateThreadId,
   onTranslations,
+  outOfContext = false,
+  onSetContext,
+  contextDisabled = false,
 }: ChatMessageItemProps) {
   const isUser = message.role === 'user'
   const hasTextContent = message.content != null && message.content.trim().length > 0
@@ -614,7 +625,11 @@ function ChatMessageItemImpl({
   return (
     // CTR-0103: data attributes let the Message Navigator resolve user-turn
     // nodes for scrollspy and jump-to-turn.
-    <div data-message-id={message.id} data-message-role={message.role} className="group/msg flex gap-3 px-4 py-1">
+    <div
+      data-message-id={message.id}
+      data-message-role={message.role}
+      data-out-of-context={outOfContext ? 'true' : undefined}
+      className={cn('group/msg flex gap-3 px-4 py-1', outOfContext && 'opacity-60')}>
       <Avatar className="mt-0.5 h-7 w-7 shrink-0">
         <AvatarFallback
           className={cn(
@@ -637,6 +652,15 @@ function ChatMessageItemImpl({
       </Avatar>
       <div className={cn('min-w-0 flex-1 text-sm leading-relaxed')}>
         {message.discussion && <DiscussionSpeakerTag meta={message.discussion} />}
+        {isUser && outOfContext && (
+          <span
+            data-testid="not-in-context-badge"
+            className="mb-1 inline-flex items-center gap-1 rounded border border-amber-500/40 px-1.5 text-[11px] text-amber-700 dark:text-amber-400"
+            title="Kept in the chat, not read by the model. Later answers may still mention it.">
+            <EyeOff className="h-3 w-3" />
+            Not in context
+          </span>
+        )}
         {isUser ? (
           <div>
             {message.images && message.images.length > 0 && (
@@ -1072,6 +1096,23 @@ function ChatMessageItemImpl({
                 title="Branch into a new chat from here"
                 aria-label="Branch in new chat">
                 <GitBranch className="h-3 w-3" />
+              </Button>
+            )}
+            {/* A question and its answer are one set: either message changes the whole turn (UDR-0263 D1). */}
+            {onSetContext && !translatedPage && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                disabled={contextDisabled}
+                onClick={() => onSetContext(message.id, !outOfContext)}
+                title={
+                  outOfContext
+                    ? 'Include in context: the model reads this question and its answer again'
+                    : 'Exclude from context: keep this question and its answer in the chat, not in what the model reads'
+                }
+                aria-label={outOfContext ? 'Include in context' : 'Exclude from context'}>
+                {outOfContext ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
               </Button>
             )}
             {onDelete && !translatedPage && (

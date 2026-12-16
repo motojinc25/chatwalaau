@@ -5,6 +5,7 @@ import {
   Folder,
   FolderOpen,
   Loader2,
+  MessageCircleDashed,
   Mic,
   Paintbrush,
   Paperclip,
@@ -176,6 +177,11 @@ interface ChatInputProps {
   maxChars?: number
   /** What `maxChars` limits, for the over-limit sentence (e.g. "discussion input"). */
   maxCharsLabel?: string
+  /**
+   * PRP-0283 (CTR-0004 v17, UDR-0263 D5): the Side question toggle. While on, the next question and its answer are
+   * kept in the chat but out of the context of later turns; the panel turns it off after the send. Absent: hidden.
+   */
+  sideQuestion?: { on: boolean; onToggle: () => void }
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput(
@@ -205,6 +211,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     project,
     context,
     live,
+    sideQuestion,
   },
   ref,
 ) {
@@ -939,6 +946,27 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                     </button>
                   )}
 
+                  {/* Side question (PRP-0283, CTR-0004 v17): a toggle, so its state is announced (aria-pressed). */}
+                  {sideQuestion && (
+                    <button
+                      type="button"
+                      onClick={sideQuestion.onToggle}
+                      aria-pressed={sideQuestion.on}
+                      aria-label="Side question"
+                      title="Side question: keep this question and its answer out of the context"
+                      data-testid="side-question-toggle"
+                      className={cn(
+                        'inline-flex shrink-0 items-center justify-center rounded-md',
+                        controlSize,
+                        sideQuestion.on
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          : 'text-muted-foreground hover:text-foreground',
+                        'transition-colors',
+                      )}>
+                      <MessageCircleDashed className="h-4 w-4" />
+                    </button>
+                  )}
+
                   {/* The clusters are split by a flexible gap, so the right cluster stays
                   at the trailing edge whatever the left one holds. */}
                   <div className="flex-1" />
@@ -1035,6 +1063,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             className={cn('mt-1 text-right text-xs', overLimit ? 'text-destructive' : 'text-muted-foreground')}>
             {charCount.toLocaleString('en-US')} / {maxChars.toLocaleString('en-US')}
             {overLimit && ` -- Too long for a ${maxCharsLabel ?? 'message'}: shorten it or split it.`}
+          </p>
+        )}
+        {sideQuestion?.on && (
+          <p data-testid="side-question-hint" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            Side question: this question and its answer stay in the chat but are not used as context for later
+            questions.
           </p>
         )}
         {voiceError && <p className="mt-1 text-xs text-destructive">{voiceError}</p>}

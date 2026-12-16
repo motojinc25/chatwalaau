@@ -43,7 +43,7 @@ import zipfile
 from app.core.config import settings
 from app.core.version import get_app_version
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import versions
+from app.session import context_turns, versions
 from app.session.storage import (
     create_session_json,
     ensure_session_defaults,
@@ -224,6 +224,11 @@ def import_bundle(zip_bytes: bytes) -> dict[str, Any]:
         if not versions.is_well_formed(session_data):
             session_data.pop("versions", None)
             version_warning = "The other versions of this chat were malformed and were not imported."
+        # Turns out of context (PRP-0283, UDR-0263 D7): a malformed list is dropped, every turn is then in context.
+        context_warning = None
+        if not context_turns.is_well_formed(session_data):
+            session_data.pop(context_turns.KEY, None)
+            context_warning = "The list of turns out of context was malformed; every turn of this chat is in context."
 
         # Classify every upload BEFORE writing anything. Allowed media and the
         # recognized paint sidecar are carried; any other / oversized / malformed
@@ -233,7 +238,7 @@ def import_bundle(zip_bytes: bytes) -> dict[str, Any]:
         # violations (bad zip, zip-slip, zip-bomb, bad manifest / session schema,
         # oversize bundle) still hard-fail above.
         validated_uploads: list[tuple[str, bytes]] = []
-        warnings: list[str] = [version_warning] if version_warning else []
+        warnings: list[str] = [w for w in (version_warning, context_warning) if w]
         for name in upload_entries:
             payload = archive.read(name)
             basename = name[len(UPLOADS_PREFIX) :]
@@ -439,6 +444,7 @@ def _build_imported_session(session_data: dict[str, Any], old_thread_id: str, ne
     data["message_count"] = len(messages)
     data["image_count"] = _count_images(messages)
     versions.prune(data)
+    context_turns.prune(data)
     # Mark provenance so the chat is recognizably an import (non-breaking extra).
     data["source"] = "import"
     return data
