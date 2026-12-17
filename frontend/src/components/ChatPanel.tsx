@@ -28,6 +28,7 @@ import { ScrollToBottomButton } from '@/components/ScrollToBottomButton'
 import { PromptTemplatesModal } from '@/components/templates/PromptTemplatesModal'
 import { SaveAsTemplateDialog } from '@/components/templates/SaveAsTemplateDialog'
 import { VersionSwitch } from '@/components/VersionSwitch'
+import { VersionTreeDialog } from '@/components/VersionTreeDialog'
 import { EMPTY_WORKFLOW_RUN, reduceWorkflowEvent, type WorkflowRunState } from '@/components/WorkflowProgressPanel'
 import { WorkflowRunCanvas } from '@/components/WorkflowRunCanvas'
 import { useActiveModel } from '@/hooks/useActiveModel'
@@ -279,6 +280,7 @@ export function ChatPanel({
     isLoading,
     versionPoints,
     selectVersion,
+    selectVersionPath,
     setTurnContext,
     saveRetry,
     sendMessage,
@@ -373,6 +375,33 @@ export function ChatPanel({
     }
     return { byAnchor, atEnd }
   }, [versionPoints])
+
+  // PRP-0284 (CTR-0018 v8, UDR-0264 D4): the Version tree dialog opens from a bar's `Version i / n`; after a version
+  // is shown, the chat scrolls to where it starts.
+  const [versionTreeFor, setVersionTreeFor] = useState<string | null>(null)
+  const [scrollToPoint, setScrollToPoint] = useState<string | null>(null)
+  const showFromTree = useCallback(
+    async (parentId: string, versionId: string) => {
+      const ok = await selectVersionPath(parentId, versionId)
+      if (ok) setScrollToPoint(parentId)
+      return ok
+    },
+    [selectVersionPath],
+  )
+  useEffect(() => {
+    if (scrollToPoint === null) return
+    const point = versionPoints.find((p) => p.parentId === scrollToPoint)
+    setScrollToPoint(null)
+    if (!point?.anchorId) return
+    const anchor = point.anchorId
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`[data-message-id="${CSS.escape(anchor)}"]`)
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      ),
+    )
+  }, [scrollToPoint, versionPoints])
 
   // Turns out of context (PRP-0283, UDR-0263 D1): a turn is a question and the messages up to the next question; it
   // is out when its question is. A turn that holds a discussion message cannot be excluded (D7).
@@ -1084,6 +1113,7 @@ export function ChatPanel({
                       point={versionBars.byAnchor.get(msg.id) as VersionPoint}
                       disabled={isLoading || !!saveRetry || discussionPhaseRunning}
                       onSelect={selectVersion}
+                      onOpenTree={setVersionTreeFor}
                     />
                   )}
                   {codeMapRows.get(msg.id)}
@@ -1095,8 +1125,16 @@ export function ChatPanel({
                 point={versionBars.atEnd}
                 disabled={isLoading || !!saveRetry || discussionPhaseRunning}
                 onSelect={selectVersion}
+                onOpenTree={setVersionTreeFor}
               />
             )}
+            <VersionTreeDialog
+              threadId={threadId}
+              parentId={versionTreeFor}
+              disabled={isLoading || !!saveRetry || discussionPhaseRunning}
+              onClose={() => setVersionTreeFor(null)}
+              onShow={showFromTree}
+            />
             {/* CTR-0092 bottom spacer: keeps the final message visible above the floating ChatInput. */}
             <div aria-hidden="true" style={{ height: bottomSpacerHeightPx }} />
           </div>

@@ -242,6 +242,35 @@ export interface VersionPoint {
   current: number
 }
 
+/** One version in the version tree (CTR-0015 v12 `GET /versions/tree`, PRP-0284, UDR-0264 D1). */
+export interface VersionTreeVersion {
+  id: string
+  index: number
+  created_at: string | null
+  is_current: boolean
+  /** On the conversation the chat shows now. */
+  shown: boolean
+  /** The first message the version shows: an edited question, a regenerated answer, or nothing yet. */
+  kind: 'question' | 'answer' | 'empty'
+  label: string
+  /** Questions of the version up to its next point. */
+  turns: number
+  next: VersionTreePoint | null
+}
+
+/** A point of the version tree: the versions that part after `parent_id`, `turn` questions into the chat. */
+export interface VersionTreePoint {
+  parent_id: string
+  turn: number
+  versions: VersionTreeVersion[]
+}
+
+/** The whole version tree of a chat; computed by the server, never stored. */
+export interface VersionTree {
+  root: { turns: number; label: string; next: VersionTreePoint | null }
+  version_count: number
+}
+
 /** A stored translation of an answer (CTR-0295, PRP-0274): shown only, never model context. */
 export interface AnswerTranslation {
   id: string

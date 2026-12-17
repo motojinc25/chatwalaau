@@ -181,8 +181,11 @@ def create(data: dict[str, Any], index: int, previous_id: str | None, known_ids:
     return summary(data, parent_id)
 
 
-def select(data: dict[str, Any], parent_id: str, version_id: str, known_ids: list[str]) -> bool:
-    """Make ``version_id`` the current version of the point after ``parent_id`` (D4); False when it already is."""
+def select(data: dict[str, Any], parent_id: str, version_id: str, known_ids: list[str], *, check: bool = True) -> bool:
+    """Make ``version_id`` the current version of the point after ``parent_id`` (D4); False when it already is.
+
+    ``check=False`` skips the tab check for a tail this process restored itself (``select_path``).
+    """
     messages = _messages(data)
     points = _points(data)
     entry = points.get(parent_id)
@@ -193,7 +196,8 @@ def select(data: dict[str, Any], parent_id: str, version_id: str, known_ids: lis
     if target is None:
         raise VersionConflict
     tail = messages[cut:]
-    _check_known(tail, known_ids)
+    if check:
+        _check_known(tail, known_ids)
     current = _current(entry)
     if target is current:
         return False
@@ -291,3 +295,169 @@ def version_points(data: dict[str, Any]) -> list[dict[str, Any]]:
         anchor_id = anchor.get("message_id") if anchor is not None else None
         out.append({**summary(data, key), "anchor_id": anchor_id if isinstance(anchor_id, str) else None})
     return out
+
+
+# --- The version tree (CTR-0015 v12, PRP-0284, UDR-0264) ------------------------------------------------------------
+
+#: The longest label of a version in the tree (UDR-0264 D1).
+LABEL_LIMIT = 120
+
+
+class _Point:
+    """A point found by the walk: the line it hangs in, where it cuts it and the versions above it."""
+
+    __slots__ = ("cut", "key", "line", "path", "shown", "turn")
+
+    def __init__(
+        self, key: str, line: list[Any], cut: int, turn: int, shown: bool, path: list[tuple[str, str]]
+    ) -> None:
+        self.key = key
+        self.line = line
+        self.cut = cut
+        self.turn = turn
+        self.shown = shown
+        self.path = path
+
+    def version_line(self, version: dict[str, Any]) -> list[Any]:
+        """The messages of one version of this point to the end of its branch (D1 of UDR-0264)."""
+        if version.get("is_current"):
+            return self.line[self.cut :]
+        stored = version.get("messages")
+        return stored if isinstance(stored, list) else []
+
+
+def _questions(messages: list[Any]) -> int:
+    return sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "user")
+
+
+def _label(message: dict[str, Any] | None) -> str:
+    """The first non-empty line of a message's first text, at most LABEL_LIMIT characters."""
+    if message is None:
+        return ""
+    for content in message.get("contents") or []:
+        if not isinstance(content, dict) or content.get("type") not in ("text", "text_content"):
+            continue
+        text = content.get("text")
+        if not isinstance(text, str):
+            continue
+        line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+        if line:
+            return line if len(line) <= LABEL_LIMIT else line[: LABEL_LIMIT - 1] + "…"
+    return ""
+
+
+def _split(
+    line: list[Any], points: dict[str, list[dict[str, Any]]], at_start: bool, seen: set[str]
+) -> tuple[int, str] | None:
+    """The first point of a line: (the cut, the parent key); only the shown conversation can start at ROOT."""
+    if at_start and ROOT in points and ROOT not in seen:
+        return 0, ROOT
+    for position, message in enumerate(line):
+        key = message.get("message_id") if isinstance(message, dict) else None
+        if isinstance(key, str) and key and key in points and key not in seen:
+            return position + 1, key
+    return None
+
+
+def _walk(data: dict[str, Any]) -> Iterator[_Point]:
+    """Every point of the tree, depth first, outer before inner (D1). A key is visited once, so a malformed record
+    that names the same message twice cannot loop."""
+    points = _points(data)
+    if not points:
+        return
+    seen: set[str] = set()
+
+    def walk(
+        line: list[Any], at_start: bool, before: int, shown: bool, path: list[tuple[str, str]]
+    ) -> Iterator[_Point]:
+        split = _split(line, points, at_start, seen)
+        if split is None:
+            return
+        cut, key = split
+        seen.add(key)
+        point = _Point(key, line, cut, before + _questions(line[:cut]), shown, path)
+        yield point
+        for version in points[key]:
+            current = bool(version.get("is_current"))
+            yield from walk(
+                point.version_line(version), False, point.turn, shown and current, [*path, (key, version["id"])]
+            )
+
+    yield from walk(_messages(data), True, 0, True, [])
+
+
+def _find(data: dict[str, Any], parent_id: str, version_id: str) -> tuple[_Point, dict[str, Any]]:
+    point = next((p for p in _walk(data) if p.key == parent_id), None)
+    if point is None:
+        raise VersionConflict
+    version = next((v for v in _points(data)[parent_id] if v.get("id") == version_id), None)
+    if version is None:
+        raise VersionConflict
+    return point, version
+
+
+def tree(data: dict[str, Any]) -> dict[str, Any]:
+    """The whole tree as summaries (D1 of UDR-0264); computed from the record, which is not changed."""
+    points = _points(data)
+    seen: set[str] = set()
+    count = 0
+
+    def branch(line: list[Any], at_start: bool, before: int, shown: bool) -> dict[str, Any]:
+        nonlocal count
+        split = _split(line, points, at_start, seen) if points else None
+        head = line if split is None else line[: split[0]]
+        node: dict[str, Any] = {"turns": _questions(head), "next": None}
+        if split is None:
+            return node
+        cut, key = split
+        seen.add(key)
+        turn = before + node["turns"]
+        point = _Point(key, line, cut, turn, shown, [])
+        out: list[dict[str, Any]] = []
+        for index, version in enumerate(points[key]):
+            count += 1
+            current = bool(version.get("is_current"))
+            vline = point.version_line(version)
+            first = next((m for m in vline if _visible(m)), None)
+            kind = "empty" if first is None else ("question" if first.get("role") == "user" else "answer")
+            child = branch(vline, False, turn, shown and current)
+            out.append(
+                {
+                    "id": version["id"],
+                    "index": index,
+                    "created_at": version.get("created_at"),
+                    "is_current": current,
+                    "shown": shown and current,
+                    "kind": kind,
+                    "label": _label(first),
+                    **child,
+                }
+            )
+        node["next"] = {"parent_id": key, "turn": turn, "versions": out}
+        return node
+
+    messages = _messages(data)
+    root = branch(messages, True, 0, True)
+    starts_split = root["next"] is not None and root["next"]["parent_id"] == ROOT
+    first = None if starts_split else next((m for m in messages if _visible(m)), None)
+    return {"root": {**root, "label": _label(first)}, "version_count": count}
+
+
+def preview(data: dict[str, Any], parent_id: str, version_id: str) -> dict[str, Any]:
+    """One version's branch to its end and the questions before it (D2 of UDR-0264); read only."""
+    point, version = _find(data, parent_id, version_id)
+    return {"earlier_turns": point.turn, "messages": point.version_line(version)}
+
+
+def select_path(data: dict[str, Any], parent_id: str, version_id: str, known_ids: list[str]) -> bool:
+    """Make every version on the path to ``version_id`` current, outermost first (D3 of UDR-0264).
+
+    ``known_ids`` is the tab's whole shown list; the first point that changes checks it, the deeper points work on
+    the lines this call just restored. False when the chosen version is already shown.
+    """
+    point, _ = _find(data, parent_id, version_id)
+    changed = False
+    for key, chosen in [*point.path, (parent_id, version_id)]:
+        if select(data, key, chosen, known_ids, check=not changed):
+            changed = True
+    return changed

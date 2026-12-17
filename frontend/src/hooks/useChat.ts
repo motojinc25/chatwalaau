@@ -561,6 +561,45 @@ export function useChat(options?: UseChatOptions) {
   )
 
   /**
+   * Show a version anywhere in the version tree in one write (PRP-0284, UDR-0264 D3): every version on the path to
+   * it becomes current. The tab sends its whole shown list. Returns true when the chat now shows that version.
+   */
+  const selectVersionPath = useCallback(
+    async (parentId: string, versionId: string): Promise<boolean> => {
+      if (savingRef.current || abortRef.current) return false
+      const threadId = threadIdRef.current
+      const known = messagesRef.current.map((m) => m.id)
+      try {
+        const res = await fetch(`/api/sessions/${threadId}/versions/select-path`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parent_id: parentId, version_id: versionId, known_ids: known }),
+        })
+        if (res.ok) {
+          const data = (await res.json()) as Record<string, unknown>
+          if (threadIdRef.current !== threadId) return false
+          setMessages(
+            convertMafMessages(
+              (data.messages as Record<string, unknown>[]) ?? [],
+              data.translations,
+              data.context_excluded,
+            ),
+          )
+          setVersionPoints(parseVersionPoints(data.version_points))
+          onStreamCompleteRef.current?.()
+          return true
+        }
+        if (await recoverIfHistoryChanged(res)) return false
+      } catch {
+        // fall through
+      }
+      onPersistErrorRef.current?.('The version could not be shown. Please try again.')
+      return false
+    },
+    [recoverIfHistoryChanged],
+  )
+
+  /**
    * Put a turn -- a question and its answer -- out of the context, or back in (PRP-0283, UDR-0263 D4). Either
    * message of the turn may be given; the server records the question. The chat keeps the turn either way.
    */
@@ -1897,6 +1936,7 @@ export function useChat(options?: UseChatOptions) {
     /** Where versions of the conversation part (PRP-0282): one Versions bar each. */
     versionPoints,
     selectVersion,
+    selectVersionPath,
     /** Put a turn out of the context or back in (PRP-0283). */
     setTurnContext,
     /** A failed save is being retried; the chat is locked meanwhile (UDR-0156 D4). */

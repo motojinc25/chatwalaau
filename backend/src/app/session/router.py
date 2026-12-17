@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from urllib.parse import quote
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
@@ -1431,6 +1431,69 @@ async def select_version(thread_id: str, body: SelectVersionRequest) -> dict[str
     if changed:
         logger.info("Selected version %s in session %s", body.version_id, thread_id)
         # The model continues the version that is shown now (UDR-0262 D5, UDR-0119 D11).
+        await _reset_harness_conversation(thread_id, reason="version_selected")
+    return _with_version_points(data)
+
+
+@router.get("/{thread_id}/versions/tree", dependencies=[Depends(verify_api_key)])
+async def get_version_tree(thread_id: str) -> dict[str, Any]:
+    """Every version of the chat as a tree of summaries (PRP-0284, UDR-0264 D1); computed, the file is not changed."""
+    data = _read_session_or_404(thread_id)
+    return {"thread_id": thread_id, **versions.tree(data)}
+
+
+@router.get("/{thread_id}/versions/preview", dependencies=[Depends(verify_api_key)])
+async def get_version_preview(
+    thread_id: str,
+    parent_id: Annotated[str, Query(max_length=200)],
+    version_id: Annotated[str, Query(min_length=1, max_length=200)],
+) -> dict[str, Any]:
+    """One version's branch to its end, read only (UDR-0264 D2); 409 history_changed for an unknown point or version."""
+    data = _read_session_or_404(thread_id)
+    try:
+        found = versions.preview(data, parent_id, version_id)
+    except versions.VersionConflict as exc:
+        raise _history_changed() from exc
+    ids = {m.get("message_id") for m in found["messages"] if isinstance(m, dict) and m.get("message_id")}
+    raw_translations = data.get("translations")
+    translations = {k: v for k, v in raw_translations.items() if k in ids} if isinstance(raw_translations, dict) else {}
+    return {
+        "thread_id": thread_id,
+        "parent_id": parent_id,
+        "version_id": version_id,
+        **found,
+        "translations": translations,
+        "context_excluded": sorted(context_turns.excluded_ids(data)),
+    }
+
+
+@router.post("/{thread_id}/versions/select-path", dependencies=[Depends(_owned)])
+async def select_version_path(thread_id: str, body: SelectVersionRequest) -> dict[str, Any]:
+    """Show a version anywhere in the tree in one write (UDR-0264 D3); returns the session as GET does.
+
+    Every version on the path from the start to the chosen one becomes current, outermost first. ``known_ids`` is the
+    tab's whole shown list. 409 history_changed for an unknown point or version or a stale list, 409
+    discussion_active during a discussion.
+    """
+    changed = False
+
+    def choose(data: dict[str, Any]) -> bool:
+        nonlocal changed
+        _refuse_open_discussion(data)
+        try:
+            changed = versions.select_path(data, body.parent_id, body.version_id, body.known_ids)
+        except versions.VersionConflict as exc:
+            raise _history_changed() from exc
+        if not changed:
+            return False
+        data["message_count"] = len(data["messages"])
+        data["image_count"] = _count_images(data["messages"])
+        data["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    data = _update_session_or_error(thread_id, choose)
+    if changed:
+        logger.info("Selected version %s through the version tree in session %s", body.version_id, thread_id)
         await _reset_harness_conversation(thread_id, reason="version_selected")
     return _with_version_points(data)
 
