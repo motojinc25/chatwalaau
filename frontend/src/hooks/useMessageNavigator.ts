@@ -43,6 +43,8 @@ function buildPreview(content: string): string {
 export function useMessageNavigator(
   scrollRef: RefObject<HTMLDivElement | null>,
   messages: ChatMessage[],
+  /** The conversation zoom (CTR-0299, PRP-0285): the column is `768 * columnScale` px wide. */
+  columnScale = 1,
 ): UseMessageNavigatorResult {
   const [gutterOk, setGutterOk] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -69,14 +71,14 @@ export function useMessageNavigator(
       return
     }
     const measure = () => {
-      const gutter = (el.clientWidth - CHAT_COLUMN_MAX_PX) / 2
+      const gutter = (el.clientWidth - CHAT_COLUMN_MAX_PX * columnScale) / 2
       setGutterOk(gutter >= RAIL_GUTTER_MIN_PX)
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [scrollRef])
+  }, [scrollRef, columnScale])
 
   const isAvailable = gutterOk && turns.length >= MIN_TURNS_TO_SHOW
 

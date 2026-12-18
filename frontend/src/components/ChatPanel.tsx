@@ -36,6 +36,7 @@ import type { UpdateTranslations } from '@/hooks/useAnswerTranslation'
 import { useAuth } from '@/hooks/useAuth'
 import { useChat } from '@/hooks/useChat'
 import { useChatScroll } from '@/hooks/useChatScroll'
+import { useConversationZoom } from '@/hooks/useConversationZoom'
 import { useDiscussion } from '@/hooks/useDiscussion'
 import { type ImageAttachment, useImageAttachment } from '@/hooks/useImageAttachment'
 import { useLiveVoice } from '@/hooks/useLiveVoice'
@@ -790,7 +791,21 @@ export function ChatPanel({
   // CTR-0103 Message Navigator (PRP-0072): user-turn index rail + popover.
   // Availability is gated by the measured right gutter and the user-turn count
   // inside the hook.
-  const messageNav = useMessageNavigator(scrollRef, messages)
+  // Conversation zoom (PRP-0285, CTR-0299 / UDR-0265): the column and the composer are zoomed as a whole, so lines
+  // break as at 100 %. The chat area's width caps the level; it is reported from here.
+  const conversationZoom = useConversationZoom()
+  const zoomStyle = conversationZoom.factor === 1 ? undefined : { zoom: conversationZoom.factor }
+  const { setAvailableWidth } = conversationZoom
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = () => setAvailableWidth(el.clientWidth)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [scrollRef, setAvailableWidth])
+  const messageNav = useMessageNavigator(scrollRef, messages, conversationZoom.factor)
 
   // CTR-0168 Message Step Navigation (PRP-0101 / UDR-0081): per-message prev/next
   // buttons flanking the ScrollToBottom button, shown whenever the container
@@ -1037,7 +1052,7 @@ export function ChatPanel({
         onDragOver={handleDragOver}
         onDrop={handleDrop}>
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl px-4 pt-4">
+          <div className="mx-auto max-w-3xl px-4 pt-4" style={zoomStyle} data-testid="chat-column">
             {messages.length === 0 && (
               <div className="flex h-[60vh] items-center justify-center text-muted-foreground">
                 <p className="text-sm">{emptyMessage}</p>
@@ -1135,9 +1150,10 @@ export function ChatPanel({
               onClose={() => setVersionTreeFor(null)}
               onShow={showFromTree}
             />
-            {/* CTR-0092 bottom spacer: keeps the final message visible above the floating ChatInput. */}
-            <div aria-hidden="true" style={{ height: bottomSpacerHeightPx }} />
           </div>
+          {/* CTR-0092 bottom spacer: keeps the final message visible above the floating ChatInput. Outside the zoomed
+              column (PRP-0285), so its px height is not scaled. */}
+          <div aria-hidden="true" style={{ height: bottomSpacerHeightPx }} />
         </div>
 
         {/* CTR-0103 Message Navigator: floating right-gutter rail + popover.
@@ -1212,7 +1228,7 @@ export function ChatPanel({
               home-indicator height a second time (most visibly on iPad). */}
           <div className="relative bg-background">
             {discussion.active && (
-              <div className="px-4">
+              <div className="px-4" style={zoomStyle}>
                 <DiscussionBar discussion={discussion} />
               </div>
             )}
@@ -1221,41 +1237,43 @@ export function ChatPanel({
                 into the composer, so this wrapper holds the composer alone and `inputRef`'s
                 measured height -- the chat body's bottom spacer (CTR-0092) -- is the
                 composer's height and nothing else. */}
-            <ChatInput
-              ref={chatInputRef}
-              onSend={handleSend}
-              onStop={composerStop}
-              isLoading={composerBusy}
-              attachments={attachments}
-              onAddFiles={handleAddFiles}
-              onRemoveAttachment={removeAttachment}
-              attachmentNotice={attachmentNotice}
-              onDismissNotice={dismissNotice}
-              getImageRefs={getImageRefs}
-              isUploading={isUploading}
-              onOpenTemplates={show('attach.templates') ? handleOpenTemplates : undefined}
-              onOpenPaint={show('attach.paint') ? handleOpenPaint : undefined}
-              onEditAttachment={handleEditAttachment}
-              onSlashModel={handleSlashModel}
-              onSlashHelp={show('slash.help') ? handleSlashHelp : undefined}
-              onSlashCron={onSlashCron}
-              onSlashFiles={onSlashFiles}
-              temporary={temporary}
-              runTarget={composerRunTarget}
-              project={composerProject}
-              context={contextOccupancy ?? undefined}
-              live={composerLive}
-              placeholder={composerPlaceholder}
-              maxChars={composerMaxChars}
-              maxCharsLabel="discussion input"
-              // A side question (PRP-0283): not for a workflow (it reads the last turn only), a discussion's input
-              // or Live.
-              sideQuestion={
-                selectedWorkflowId || discussionWaiting || liveActive
-                  ? undefined
-                  : { on: sideQuestion, onToggle: () => setSideQuestion((v) => !v) }
-              }
-            />
+            <div style={zoomStyle} data-testid="composer-zoom">
+              <ChatInput
+                ref={chatInputRef}
+                onSend={handleSend}
+                onStop={composerStop}
+                isLoading={composerBusy}
+                attachments={attachments}
+                onAddFiles={handleAddFiles}
+                onRemoveAttachment={removeAttachment}
+                attachmentNotice={attachmentNotice}
+                onDismissNotice={dismissNotice}
+                getImageRefs={getImageRefs}
+                isUploading={isUploading}
+                onOpenTemplates={show('attach.templates') ? handleOpenTemplates : undefined}
+                onOpenPaint={show('attach.paint') ? handleOpenPaint : undefined}
+                onEditAttachment={handleEditAttachment}
+                onSlashModel={handleSlashModel}
+                onSlashHelp={show('slash.help') ? handleSlashHelp : undefined}
+                onSlashCron={onSlashCron}
+                onSlashFiles={onSlashFiles}
+                temporary={temporary}
+                runTarget={composerRunTarget}
+                project={composerProject}
+                context={contextOccupancy ?? undefined}
+                live={composerLive}
+                placeholder={composerPlaceholder}
+                maxChars={composerMaxChars}
+                maxCharsLabel="discussion input"
+                // A side question (PRP-0283): not for a workflow (it reads the last turn only), a discussion's input
+                // or Live.
+                sideQuestion={
+                  selectedWorkflowId || discussionWaiting || liveActive
+                    ? undefined
+                    : { on: sideQuestion, onToggle: () => setSideQuestion((v) => !v) }
+                }
+              />
+            </div>
           </div>
         </div>
 

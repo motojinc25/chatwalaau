@@ -2,6 +2,7 @@ import { AlertTriangle, Loader2, Menu } from 'lucide-react'
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChatPanel } from '@/components/ChatPanel'
+import { ConversationZoomControl } from '@/components/ConversationZoomControl'
 import { CronManager } from '@/components/CronManager'
 import { DeclarativeAgentManager } from '@/components/DeclarativeAgentManager'
 import { DiscussionSetupDialog } from '@/components/DiscussionSetupDialog'
@@ -16,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { WebhookManager } from '@/components/WebhookManager'
 import { type WorkspaceLinkContextValue, WorkspaceLinkProvider } from '@/components/WorkspaceFileLink'
+import { ConversationZoomContext, useConversationZoomState } from '@/hooks/useConversationZoom'
 import { useCronAvailable } from '@/hooks/useCronAvailable'
 import { useFileExplorerProbe } from '@/hooks/useFileExplorerAvailable'
 import { useFolderCueSettings } from '@/hooks/useFolderCueSettings'
@@ -126,6 +128,8 @@ export function ChatPage() {
   // iPad / iPhone Safari's 100vh includes its tab bar and toolbar.
   useVisibleViewportHeight()
   const surface = useMemo<ChatSurfaceTier>(() => ({ managed: true, narrow, touchPrimary }), [narrow, touchPrimary])
+  // Conversation zoom (PRP-0285, CTR-0299): wide screens only; ChatPanel reports the chat area's width.
+  const conversationZoom = useConversationZoomState(narrow)
 
   // Cron Scheduler portal (CTR-0135, PRP-0089). State is lifted here so both the
   // sidebar-footer launcher icon and the /cron slash command open the same modal.
@@ -334,6 +338,7 @@ export function ChatPage() {
 
   const topRightToggles = (
     <>
+      <ConversationZoomControl />
       <PrivacyScreenToggle />
       <TemporaryChatToggle isTemporary={temp.isTemporary} onEnter={temp.enter} onExit={temp.exit} />
     </>
@@ -341,190 +346,192 @@ export function ChatPage() {
 
   return (
     <ChatSurfaceTierContext.Provider value={surface}>
-      <WorkspaceLinkProvider value={workspaceLinks}>
-        {/* Pinned to the visible viewport (v0.155.2): when the iOS keyboard opens the page
+      <ConversationZoomContext.Provider value={conversationZoom}>
+        <WorkspaceLinkProvider value={workspaceLinks}>
+          {/* Pinned to the visible viewport (v0.155.2): when the iOS keyboard opens the page
             is scrolled by the browser, and an in-flow root would scroll out of view. */}
-        <div className="fixed inset-x-0 top-[var(--app-visible-top,0px)] flex h-[var(--app-visible-height,100dvh)]">
-          {narrow ? (
-            // Narrow viewport: the sidebar is an overlay drawer (PRP-0171, CTR-0016).
-            <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-              <SheetContent title="Chats" className="w-[85vw] max-w-[307px]">
-                {sessionSidebar}
-              </SheetContent>
-            </Sheet>
-          ) : (
-            sidebarOpen && sessionSidebar
-          )}
-
-          {cronAvailable && <CronManager open={cronOpen} onOpenChange={setCronOpen} />}
-
-          {pipelineAvailable && <PipelineManager open={pipelineOpen} onOpenChange={setPipelineOpen} />}
-
-          {webhookAvailable && <WebhookManager open={webhookOpen} onOpenChange={setWebhookOpen} />}
-
-          {fileExplorerAvailable && (
-            <Suspense fallback={null}>
-              <FileExplorer
-                open={filesOpen}
-                onOpenChange={setFilesOpen}
-                onAttach={setAttachFile}
-                openRequest={fileOpenRequest}
-              />
-            </Suspense>
-          )}
-
-          {memoryOpen && (
-            <Suspense fallback={null}>
-              <MemoryManager open={memoryOpen} onOpenChange={setMemoryOpen} />
-            </Suspense>
-          )}
-
-          {ontologyAvailable && ontologyOpen && (
-            <Suspense fallback={null}>
-              <OntologyManager open={ontologyOpen} onOpenChange={setOntologyOpen} />
-            </Suspense>
-          )}
-
-          {usageOpen && (
-            <Suspense fallback={null}>
-              {/* The dashboard checks the chat still exists before calling this (UDR-0155 D6). */}
-              <UsageDashboard open={usageOpen} onOpenChange={setUsageOpen} onOpenChat={handleSwitch} />
-            </Suspense>
-          )}
-
-          <div className={cn('relative flex flex-1 flex-col', narrow && 'min-h-0 min-w-0')}>
+          <div className="fixed inset-x-0 top-[var(--app-visible-top,0px)] flex h-[var(--app-visible-height,100dvh)]">
             {narrow ? (
-              // Narrow viewport: one header row instead of controls floating over the
-              // first message (PRP-0171, CTR-0004). The toggles are unchanged components.
-              <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-10 w-10"
-                  onClick={() => setSidebarOpen(true)}
-                  aria-label="Open sessions"
-                  title="Open sidebar">
-                  <Menu className="h-5 w-5" />
-                </Button>
-                {/* Folder badge (PRP-0196): between the sidebar button and the toggles. */}
-                <div className="flex min-w-0 flex-1 items-center">{folderBadge}</div>
-                <div className="flex items-center gap-1">{topRightToggles}</div>
-              </div>
+              // Narrow viewport: the sidebar is an overlay drawer (PRP-0171, CTR-0016).
+              <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
+                <SheetContent title="Chats" className="w-[85vw] max-w-[307px]">
+                  {sessionSidebar}
+                </SheetContent>
+              </Sheet>
             ) : (
-              <>
-                {!sidebarOpen && (
+              sidebarOpen && sessionSidebar
+            )}
+
+            {cronAvailable && <CronManager open={cronOpen} onOpenChange={setCronOpen} />}
+
+            {pipelineAvailable && <PipelineManager open={pipelineOpen} onOpenChange={setPipelineOpen} />}
+
+            {webhookAvailable && <WebhookManager open={webhookOpen} onOpenChange={setWebhookOpen} />}
+
+            {fileExplorerAvailable && (
+              <Suspense fallback={null}>
+                <FileExplorer
+                  open={filesOpen}
+                  onOpenChange={setFilesOpen}
+                  onAttach={setAttachFile}
+                  openRequest={fileOpenRequest}
+                />
+              </Suspense>
+            )}
+
+            {memoryOpen && (
+              <Suspense fallback={null}>
+                <MemoryManager open={memoryOpen} onOpenChange={setMemoryOpen} />
+              </Suspense>
+            )}
+
+            {ontologyAvailable && ontologyOpen && (
+              <Suspense fallback={null}>
+                <OntologyManager open={ontologyOpen} onOpenChange={setOntologyOpen} />
+              </Suspense>
+            )}
+
+            {usageOpen && (
+              <Suspense fallback={null}>
+                {/* The dashboard checks the chat still exists before calling this (UDR-0155 D6). */}
+                <UsageDashboard open={usageOpen} onOpenChange={setUsageOpen} onOpenChat={handleSwitch} />
+              </Suspense>
+            )}
+
+            <div className={cn('relative flex flex-1 flex-col', narrow && 'min-h-0 min-w-0')}>
+              {narrow ? (
+                // Narrow viewport: one header row instead of controls floating over the
+                // first message (PRP-0171, CTR-0004). The toggles are unchanged components.
+                <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2">
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="absolute left-3 top-3 z-10 h-8 w-8"
+                    className="h-10 w-10"
                     onClick={() => setSidebarOpen(true)}
                     aria-label="Open sessions"
                     title="Open sidebar">
-                    <Menu className="h-4 w-4" />
+                    <Menu className="h-5 w-5" />
                   </Button>
-                )}
+                  {/* Folder badge (PRP-0196): between the sidebar button and the toggles. */}
+                  <div className="flex min-w-0 flex-1 items-center">{folderBadge}</div>
+                  <div className="flex items-center gap-1">{topRightToggles}</div>
+                </div>
+              ) : (
+                <>
+                  {!sidebarOpen && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="absolute left-3 top-3 z-10 h-8 w-8"
+                      onClick={() => setSidebarOpen(true)}
+                      aria-label="Open sessions"
+                      title="Open sidebar">
+                      <Menu className="h-4 w-4" />
+                    </Button>
+                  )}
 
-                {/*
-              Top-right controls. Privacy Screen (CTR-0190, PRP-0124) sits to the LEFT
-              of Temporary Chat (CTR-0107, PRP-0076); both are the full-page /chat
+                  {/*
+              Top-right controls. Conversation size (CTR-0299, PRP-0285) sits to the LEFT of
+              Privacy Screen (CTR-0190, PRP-0124), which sits to the LEFT of Temporary Chat (CTR-0107, PRP-0076); both are the full-page /chat
               surface only, and both may be active at once (their active pills use
               distinct colors so they stay distinguishable -- UDR-0107 D11).
             */}
-                <div className="absolute right-3 top-3 z-20 flex items-center gap-1">{topRightToggles}</div>
-                {/* Folder badge (PRP-0196): top-left, on the toggles' row, right of the
+                  <div className="absolute right-3 top-3 z-20 flex items-center gap-1">{topRightToggles}</div>
+                  {/* Folder badge (PRP-0196): top-left, on the toggles' row, right of the
                     sidebar button when that is shown. */}
-                {folderBadge && (
-                  <div className={cn('absolute top-3 z-20 flex max-w-[40%]', sidebarOpen ? 'left-3' : 'left-14')}>
-                    {folderBadge}
+                  {folderBadge && (
+                    <div className={cn('absolute top-3 z-20 flex max-w-[40%]', sidebarOpen ? 'left-3' : 'left-14')}>
+                      {folderBadge}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Folder glow (PRP-0196, UDR-0178 D3): edge-only, pointer-events-none. */}
+              {folderCue.glow && <FolderGlow folder={loadingChat ? null : cueFolder} />}
+
+              {loadingChat ? (
+                // PRP-0259 (UDR-0240 D6/D7): a chat opened by its link shows this view from the
+                // first render -- never the empty start screen -- and offers Cancel (a new chat).
+                <div
+                  className="flex flex-1 flex-col items-center justify-center gap-3"
+                  role="status"
+                  data-testid="chat-loading">
+                  <div className="flex items-center">
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                    <span className="ml-2 text-sm text-muted-foreground">Loading session...</span>
                   </div>
-                )}
-              </>
-            )}
-
-            {/* Folder glow (PRP-0196, UDR-0178 D3): edge-only, pointer-events-none. */}
-            {folderCue.glow && <FolderGlow folder={loadingChat ? null : cueFolder} />}
-
-            {loadingChat ? (
-              // PRP-0259 (UDR-0240 D6/D7): a chat opened by its link shows this view from the
-              // first render -- never the empty start screen -- and offers Cancel (a new chat).
-              <div
-                className="flex flex-1 flex-col items-center justify-center gap-3"
-                role="status"
-                data-testid="chat-loading">
-                <div className="flex items-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  <span className="ml-2 text-sm text-muted-foreground">Loading session...</span>
+                  {openingLink && (
+                    <Button variant="outline" size="sm" onClick={cancelLinkLoad}>
+                      Cancel
+                    </Button>
+                  )}
                 </div>
-                {openingLink && (
-                  <Button variant="outline" size="sm" onClick={cancelLinkLoad}>
-                    Cancel
+              ) : loadFailed && !temp.isTemporary ? (
+                // PRP-0174 / UDR-0156 D8: never render an unreadable chat as an empty one --
+                // a message sent there would be the only thing the user sees of it.
+                <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+                  <AlertTriangle className="h-6 w-6 text-amber-500" aria-hidden="true" />
+                  <p className="text-sm font-medium">This chat could not be loaded.</p>
+                  <p className="max-w-sm text-xs text-muted-foreground">
+                    Its history is still saved. The server could not read it just now.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => void retryLoadSession()}>
+                    Retry
                   </Button>
-                )}
-              </div>
-            ) : loadFailed && !temp.isTemporary ? (
-              // PRP-0174 / UDR-0156 D8: never render an unreadable chat as an empty one --
-              // a message sent there would be the only thing the user sees of it.
-              <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-                <AlertTriangle className="h-6 w-6 text-amber-500" aria-hidden="true" />
-                <p className="text-sm font-medium">This chat could not be loaded.</p>
-                <p className="max-w-sm text-xs text-muted-foreground">
-                  Its history is still saved. The server could not read it just now.
-                </p>
-                <Button variant="outline" size="sm" onClick={() => void retryLoadSession()}>
-                  Retry
-                </Button>
-              </div>
-            ) : (
-              <ChatPanel
-                key={effectiveThreadId}
-                threadId={effectiveThreadId}
-                initialMessages={temp.isTemporary ? [] : initialMessages}
-                initialVersionPoints={temp.isTemporary ? undefined : initialVersionPoints}
-                onStreamComplete={handleStreamComplete}
-                onSessionCreated={handleSessionCreated}
-                initFolderId={temp.isTemporary ? null : pendingFolderId}
-                onBranchFromMessage={temp.isTemporary ? undefined : handleBranch}
-                // Narrow viewport: /cron and /files are consumed and open nothing (UDR-0153 D4).
-                onSlashCron={isEntryVisible(surface, 'slash.cron') ? () => setCronOpen(true) : undefined}
-                onSlashFiles={isEntryVisible(surface, 'slash.files') ? () => setFilesOpen(true) : undefined}
-                attachFile={attachFile}
-                onAttachConsumed={() => setAttachFile(null)}
-                temporary={temp.isTemporary}
-                // Harness project folder (PRP-0244).
-                savedHarnessProject={temp.isTemporary ? undefined : currentHarnessProject}
-              />
-            )}
-          </div>
+                </div>
+              ) : (
+                <ChatPanel
+                  key={effectiveThreadId}
+                  threadId={effectiveThreadId}
+                  initialMessages={temp.isTemporary ? [] : initialMessages}
+                  initialVersionPoints={temp.isTemporary ? undefined : initialVersionPoints}
+                  onStreamComplete={handleStreamComplete}
+                  onSessionCreated={handleSessionCreated}
+                  initFolderId={temp.isTemporary ? null : pendingFolderId}
+                  onBranchFromMessage={temp.isTemporary ? undefined : handleBranch}
+                  // Narrow viewport: /cron and /files are consumed and open nothing (UDR-0153 D4).
+                  onSlashCron={isEntryVisible(surface, 'slash.cron') ? () => setCronOpen(true) : undefined}
+                  onSlashFiles={isEntryVisible(surface, 'slash.files') ? () => setFilesOpen(true) : undefined}
+                  attachFile={attachFile}
+                  onAttachConsumed={() => setAttachFile(null)}
+                  temporary={temp.isTemporary}
+                  // Harness project folder (PRP-0244).
+                  savedHarnessProject={temp.isTemporary ? undefined : currentHarnessProject}
+                />
+              )}
+            </div>
 
-          {/* Declarative Agents & Workflows modal + its open-request listener (CTR-0144).
+            {/* Declarative Agents & Workflows modal + its open-request listener (CTR-0144).
           Mounted HERE, outside every conditional, because the request arrives on a
           window event (UDR-0111 D6) and a window event has no failure signal: while
           this lived inside the collapsible sidebar, closing the sidebar deleted the
           listener and the composer's run-target button silently did nothing
           (PRP-0134 / UDR-0115 D1/D3). Renders null until it is opened or its
           availability probe succeeds, so an unconfigured deployment costs nothing. */}
-          <DeclarativeAgentManager />
-          {/* The narrow switching surface (CTR-0216). Mounted beside the manager, outside
+            <DeclarativeAgentManager />
+            {/* The narrow switching surface (CTR-0216). Mounted beside the manager, outside
             every conditional, so no layout state can unmount its open listener
             (UDR-0115 D1, UDR-0158 D7). */}
-          <RunTargetSheet />
-          <DiscussionSetupDialog
-            open={discussionSetupOpen}
-            onOpenChange={setDiscussionSetupOpen}
-            onCreated={(id) => void handleDiscussionCreated(id)}
-          />
-          {/* Chat export status (PRP-0259, UDR-0240 D4): page-level, so it shows with the
-            sidebar closed (operator Q2). */}
-          {exportState && (
-            <ExportStatus
-              state={exportState}
-              onCancel={cancelExport}
-              onDismiss={dismissExportError}
-              redactTitle={(title) => redact(title, `session:${exportState.threadId}`)}
+            <RunTargetSheet />
+            <DiscussionSetupDialog
+              open={discussionSetupOpen}
+              onOpenChange={setDiscussionSetupOpen}
+              onCreated={(id) => void handleDiscussionCreated(id)}
             />
-          )}
-        </div>
-      </WorkspaceLinkProvider>
+            {/* Chat export status (PRP-0259, UDR-0240 D4): page-level, so it shows with the
+            sidebar closed (operator Q2). */}
+            {exportState && (
+              <ExportStatus
+                state={exportState}
+                onCancel={cancelExport}
+                onDismiss={dismissExportError}
+                redactTitle={(title) => redact(title, `session:${exportState.threadId}`)}
+              />
+            )}
+          </div>
+        </WorkspaceLinkProvider>
+      </ConversationZoomContext.Provider>
     </ChatSurfaceTierContext.Provider>
   )
 }
