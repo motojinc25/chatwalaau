@@ -100,6 +100,7 @@ def validate_members(label: str, members: dict[str, bytes]) -> dict[str, bytes]:
 
     if not clean:
         raise InstallError("empty_skill", f"{label}: the skill has no files.")
+    _refuse_case_conflicts(label, clean)
     if len(clean) > settings.skill_install_max_files:
         raise InstallError(
             "too_many_files",
@@ -116,6 +117,25 @@ def validate_members(label: str, members: dict[str, bytes]) -> dict[str, bytes]:
             f"{label}: the skill has no readable {_SKILL_FILE}.",
         )
     return clean
+
+
+def _refuse_case_conflicts(label: str, members: dict[str, bytes]) -> None:
+    """Refuse two paths that are equal under ``str.lower()`` (PRP-0286, UDR-0266 D3).
+
+    MAF 1.26.0 (#10158) skips a skill whose resource or script names differ only by case,
+    leaving a WARNING in the server log and an installed skill the agent never loads. On
+    Windows the second file would silently overwrite the first. ``str.lower()`` is the
+    comparison MAF uses; every path is checked, not only resources and scripts.
+    """
+    seen: dict[str, str] = {}
+    for rel in sorted(members):
+        first = seen.setdefault(rel.lower(), rel)
+        if first != rel:
+            raise InstallError(
+                "case_conflict",
+                f"{label}: {first!r} and {rel!r} differ only by letter case; rename one of them.",
+                detail={"paths": [first, rel]},
+            )
 
 
 def collision(root: Path, name: str, target: Path) -> str | None:

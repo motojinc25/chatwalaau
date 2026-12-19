@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -68,6 +69,19 @@ from app.coding.ansi import plain_text_env, strip_ansi
 logger = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
+
+
+def _windows_powershell() -> str:
+    """The absolute Windows PowerShell path for the fallback argv (UDR-0266 D2).
+
+    A command runs with the workspace as its working directory, and the model writes files
+    there. ``subprocess.run`` on Windows looks for a bare ``powershell`` in the working
+    directory before ``PATH``, so the fallback names the interpreter by its full path, as
+    upstream's own resolution does since MAF 1.26.0 (#10229).
+    """
+    root = os.environ.get("SYSTEMROOT") or r"C:\Windows"
+    return str(Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
 
 # Per-command wall clock. Long builds/tests are the point of a harness agent, so
 # this is generous compared with the coding tool's default; the loop cap
@@ -169,7 +183,7 @@ class WorkspaceShellTool(LocalShellTool):
             return [*argv, command]
         logger.warning("Upstream stateless shell argv unavailable; falling back to the platform shell.")
         return (
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+            [_windows_powershell(), "-NoProfile", "-NonInteractive", "-Command", command]
             if _IS_WINDOWS
             else ["/bin/sh", "-c", command]
         )

@@ -23,7 +23,11 @@ startup (the PRP-0179 retired-key advisory pattern). Nothing here ever fails sta
 The scrub is idempotent and is repeated by the Anthropic provider right before it
 builds a Foundry-hosted client: ``agent_framework_declarative.AgentFactory()`` calls
 ``load_dotenv()`` on every construction (ChatWalaʻau uses it to validate declarative
-agent YAML), which puts a retired value from ``.env`` back after startup.
+agent YAML), which puts a retired value from ``.env`` back after startup. Since MAF
+1.26.0 (#10114) ``WorkflowFactory`` also loads ``.env`` itself when it is built without
+an agent factory, as ``app.workflow.loader._new_factory`` builds it, and creates the
+``AgentFactory`` later on first use -- so ``.env`` is still reloaded after startup and
+the point-of-use scrub stays (PRP-0286, UDR-0266 D4).
 """
 
 from __future__ import annotations

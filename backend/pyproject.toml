@@ -1,6 +1,6 @@
 [project]
 name = "chatwalaau"
-version = "0.241.0"
+version = "0.242.0"
 description = "ChatWalaʻau -- The localhost AI Agent. Named in Hawaiian, built in Hawaiʻi."
 readme = "README.md"
 license = "Apache-2.0"
@@ -57,14 +57,14 @@ dependencies = [
     #
     # The family does NOT share a version line (UDR-0109 D1, carried by UDR-0129 D1
     # and reaffirmed unamended by UDR-0131 D1, UDR-0139 D1, UDR-0162 D1, UDR-0164 D1
-    # UDR-0197 D1, UDR-0198 D1, UDR-0212 D1, UDR-0221 D1, UDR-0228 D1 and UDR-0229 D1): each package is pinned at the version
-    # published in the SAME release wave as `agent-framework==1.25.0` (2026-11-07), so the declared set and
+    # UDR-0197 D1, UDR-0198 D1, UDR-0212 D1, UDR-0221 D1, UDR-0228 D1, UDR-0229 D1 and UDR-0266 D1): each package is pinned at the version
+    # published in the SAME release wave as `agent-framework==1.26.0` (2026-11-13), so the declared set and
     # the resolved set are identical for uv.lock AND for a bare `pip install chatwalaau`.
     #
     # A package that published NO artifact in the target wave is HELD at its current
     # pin, and REJOINS at the first wave that does publish it -- at that wave's
-    # build, in ONE step, however many waves it missed. Nothing is held in the 1.25.0
-    # wave (UDR-0229 D1).
+    # build, in ONE step, however many waves it missed. Nothing is held in the 1.26.0
+    # wave (UDR-0266 D1).
     #
     # Transitive GA family packages are NOT declared (UDR-0109 D2) but are moved in
     # uv.lock to their wave-consistent GA build (UDR-0162 D2, UDR-0212 D2):
@@ -94,6 +94,10 @@ dependencies = [
     # 2.54.0 and mcp 2.3.0 do not move.
     # 1.25.0 is the newest wave, so no pull-back: 37 moves (PRP-0248 M1). core[all] forces
     # pydantic-monty 1.x and foundry-local-sdk 2.3.1 (not imported by app/).
+    # 1.26.0 moves 9 packages (PRP-0286 M1): the eight declared family packages and
+    # typing-extensions 4.16.0. 1.27.0 exists, but nothing needs pulling back: the closure
+    # holds only exactly pinned family packages. The wave widens the monty, anthropic and
+    # openai SDK ranges; the lock keeps pydantic-monty 1.4.0, anthropic 1.13.0, openai 2.54.0.
     #
     # PRP-0257 / UDR-0238 D1: the CORE is declared, never the umbrella `agent-framework`
     # (= agent-framework-core[all], every connector and its SDK). The runtime closure's
@@ -101,8 +105,8 @@ dependencies = [
     # when app/ imports it, and is then declared and exactly pinned (UDR-0109 D2). The
     # switch removed 114 packages from the closure (claude-agent-sdk, foundry-local-sdk,
     # hyperlight-sandbox, botocore, ...) and moved none (UDR-0238 D2).
-    "agent-framework-core==1.25.0",
-    "agent-framework-ag-ui==1.8.0",
+    "agent-framework-core==1.26.0",
+    "agent-framework-ag-ui==1.8.1",
     # NOTE (PRP-0183, UDR-0165 D4): `agent-framework-devui` is deliberately NOT
     # declared. The DevUI integration is removed from the product, so nothing in
     # `app/` imports or subclasses it and UDR-0109 D2 no longer requires a
@@ -126,7 +130,7 @@ dependencies = [
     # 1.0.0b261022 (#9469) gives stateless shells no inherited stdin -- what
     # WorkspaceShellTool's own runner already does (UDR-0157 D3); #9453 renames the
     # Docker shell's extra run args (not used) (PRP-0238 Section 8).
-    "agent-framework-tools==1.0.0b261106",
+    "agent-framework-tools==1.0.0b261112",
     # CodeAct compute sandbox (PRP-0193, UDR-0175 D10). DECLARED because ChatWalaʻau
     # SUBCLASSES it: app/agent/codeact `ChatWalaauCodeActProvider(MontyCodeActProvider)`
     # and `OffLoopExecuteCodeTool(MontyExecuteCodeTool)`, which overrides the private
@@ -142,7 +146,7 @@ dependencies = [
     # REJOINS at the 1.24.0-wave build after one held wave (UDR-0228 D1).
     # 1.0.0b261106 requires pydantic-monty >=1.0,<1.5 (#10096), and core[all] requires this
     # build, so 0.0.x cannot be held (PRP-0248 M2).
-    "agent-framework-monty==1.0.0b261106",
+    "agent-framework-monty==1.0.0b261112",
     # EXACT pin (UDR-0175 D10): app/agent/codeact/bridge.py drives the pydantic-monty
     # worker-pool API directly (off the event loop, D6), and that pre-1.0 API changed
     # incompatibly between 0.0.19 and 0.0.23. 1.x renames the time limit (UDR-0229 D2) and
@@ -182,7 +186,7 @@ dependencies = [
     # additional_properties["openai"] (legacy flat keys still written). Folded by
     # CTR-0266 (UDR-0212 D3); the overridden private seams are unchanged (PRP-0229 M4).
     # REJOINS at 1.18.0 after one held wave (UDR-0228 D1).
-    "agent-framework-openai==1.18.1",
+    "agent-framework-openai==1.18.2",
     # Anthropic (Claude) base-model provider, Direct + Foundry hostings
     # (PRP-0069, UDR-0045 D8). Already resolved transitively via
     # agent-framework-core[all]; declared explicitly to guarantee the capability.
@@ -213,7 +217,7 @@ dependencies = [
     # (#8886); `_prepare_options(messages, options, request_state)` unchanged (M4).
     # 1.0.0b261030: `_prepare_options` unchanged; pause_turn continuation and faithful
     # server-tool replay (#9718, UDR-0228 D4, D5).
-    "agent-framework-anthropic==1.0.0b261106",
+    "agent-framework-anthropic==1.0.0b261112",
     # Microsoft Foundry base-model provider (PRP-0106, UDR-0085 D1): the stable
     # FoundryChatClient connector (OpenAI Responses API via a Foundry project
     # endpoint, Entra ID credential only). Already resolved transitively via the
@@ -236,7 +240,7 @@ dependencies = [
     # additional_properties["foundry"] (legacy key kept) and surfaces OAuth consent in
     # non-streaming responses (#8976, not used); `_prepare_options` unchanged (M4).
     # REJOINS at 1.16.0 after one held wave (UDR-0228 D1).
-    "agent-framework-foundry==1.16.1",
+    "agent-framework-foundry==1.16.2",
     # Declarative agents (PRP-0094, FEAT-0051, UDR-0072): the MAF AgentFactory front
     # end (create_agent_from_yaml / create_agent_from_yaml_path) used to PARSE and
     # VALIDATE declarative agent YAML. The runtime agent is built by ChatWalaʻau
@@ -259,7 +263,7 @@ dependencies = [
     # 1.4.0 moves its MCP tool listing onto the 1.23 normalized connection and changes
     # workflow semantics in the documented direction (#9428, #9176); parity holds
     # (UDR-0221 D7).
-    "agent-framework-declarative==1.5.0",
+    "agent-framework-declarative==1.5.1",
     # OpenAI SDK: pinned BELOW 3.x on purpose (PRP-0161 F3, UDR-0139 D3).
     # `agent-framework-openai==1.14.2` (#7967) widened its ceiling to SDK 3.x, and a
     # fresh resolve of this declared set takes openai 2.54.0 -> 3.9.0 -- a MAJOR move
