@@ -83,6 +83,39 @@ def _windows_powershell() -> str:
     return str(Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
 
 
+_NO_CURRENT_DIRECTORY_SEARCH = "NoDefaultCurrentDirectoryInExePath"
+
+
+def _fully_qualified(entry: str) -> bool:
+    """Whether a PATH entry names a fixed directory that does not depend on the working directory."""
+    if not _IS_WINDOWS:
+        return entry.startswith("/")
+    drive, rest = os.path.splitdrive(entry)
+    if drive.replace("/", "\\").startswith("\\\\"):
+        return True
+    return bool(drive) and rest[:1] in ("\\", "/")
+
+
+def restrict_executable_search(env: dict[str, str]) -> dict[str, str]:
+    """Drop empty and relative PATH entries so commands are never found in the workspace (UDR-0267 D2).
+
+    MAF 1.27.0 (#10318) does this for every shell ``LocalShellTool`` starts. ChatWalaʻau runs
+    commands with its own ``subprocess.run`` (module docstring), so it applies the same rule
+    here: the working directory is the workspace, which the model writes to. On Windows
+    ``NoDefaultCurrentDirectoryInExePath=1`` is also set, so ``cmd.exe`` and PowerShell start a
+    program from the working directory only when the command names its relative path.
+    A private upstream helper is deliberately not imported.
+    """
+    result = dict(env)
+    separator = ";" if _IS_WINDOWS else ":"
+    for key in [k for k in result if (k.upper() if _IS_WINDOWS else k) == "PATH"]:
+        kept = [e for e in result[key].split(separator) if _fully_qualified(e.strip().strip('"'))]
+        result[key] = separator.join(kept)
+    if _IS_WINDOWS:
+        result[_NO_CURRENT_DIRECTORY_SEARCH] = "1"
+    return result
+
+
 # Per-command wall clock. Long builds/tests are the point of a harness agent, so
 # this is generous compared with the coding tool's default; the loop cap
 # (UDR-0119 D4) bounds how many of these a run can accumulate.
@@ -208,7 +241,10 @@ class WorkspaceShellTool(LocalShellTool):
                 cwd=workdir,
                 # Plain text (UDR-0163 D7): NO_COLOR asks the child not to colour. A
                 # caller-supplied env is kept as the base, exactly as before.
-                env={**self._cw_env, "NO_COLOR": "1"} if self._cw_env is not None else plain_text_env(),
+                # PATH holds only fully qualified directories (UDR-0267 D2, as upstream since 1.27.0).
+                env=restrict_executable_search(
+                    {**self._cw_env, "NO_COLOR": "1"} if self._cw_env is not None else plain_text_env()
+                ),
             )
         except subprocess.TimeoutExpired as exc:
             elapsed = int((time.monotonic() - started) * 1000)

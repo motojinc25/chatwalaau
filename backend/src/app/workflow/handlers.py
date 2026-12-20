@@ -263,6 +263,9 @@ class _JailedMcpToolHandler:
             server_label=label,
             arguments=invocation.arguments,
             headers=dict(server.headers or {}),
+            # MAF 1.27.0 (#10602): an argument map the person approved is sent unchanged.
+            # Rebuilding the invocation must not drop that mark (PRP-0287, UDR-0267 D3).
+            approved=bool(getattr(invocation, "approved", False)),
         )
         return await self._invoke_on_configured_server(jailed, server.request_timeout)
 
@@ -287,6 +290,9 @@ class _JailedMcpToolHandler:
                 load_prompts=False,
                 static_headers=dict(invocation.headers),
                 request_timeout=request_timeout,
+                # As DefaultMCPToolHandler.invoke_tool does since 1.27.0: a reviewed argument map is not
+                # re-projected onto the schema this session's discovery advertises (UDR-0267 D3).
+                additional_tool_argument_names=list(invocation.arguments) if invocation.approved else None,
             )
             await tool.connect()
             return await self._default._invoke_connected_tool(tool, invocation)
