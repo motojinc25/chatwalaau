@@ -19,6 +19,7 @@ export const ADMIN_ENTRIES: ReadonlySet<EntryId> = new Set<EntryId>([
   'sidebar.memory',
   'sidebar.usage',
   'sidebar.apiKeys',
+  'sidebar.shares',
   'sidebar.appSettings',
   'composer.live',
   'slash.cron',

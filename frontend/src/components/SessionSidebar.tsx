@@ -35,6 +35,7 @@ import {
   Image as ImageIcon,
   Info,
   KeyRound,
+  Link2,
   ListChecks,
   Loader2,
   LogOut,
@@ -76,6 +77,7 @@ import { DeclarativeAgentManagerTrigger } from '@/components/DeclarativeAgentMan
 import { DiscussionDecisionLog } from '@/components/DiscussionDecisionLog'
 import { McpToolManager } from '@/components/McpToolManager'
 import { SessionSearchDialog } from '@/components/SessionSearchDialog'
+import { SharedLinksManager } from '@/components/SharedLinksManager'
 import { SidebarFooterActions } from '@/components/SidebarFooterActions'
 import { SkillsManager } from '@/components/SkillsManager'
 import {
@@ -111,6 +113,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/hooks/useAuth'
 import { usePrivacyScreen } from '@/hooks/usePrivacyScreen'
 import { type RevealTarget, useRevealActiveChat } from '@/hooks/useRevealActiveChat'
+import { useShareStatus } from '@/hooks/useShareStatus'
 import { formatSessionDateTime } from '@/lib/datetime'
 import { FOLDER_COLOR_CLASSES, folderColorClasses } from '@/lib/folderColors'
 import { type EntryId, isEntryVisible, useChatSurfaceTier } from '@/lib/narrowSurface'
@@ -1073,6 +1076,8 @@ export function SessionSidebar({
   const auth = useAuth()
   const isUserRole = auth.role === 'user'
   const show = (id: EntryId) => isEntryVisible(surface, id) && entryAllowedForRole(id, auth.role)
+  // PRP-0288 (CTR-0301): Shared Links only while chat sharing is on.
+  const shareStatus = useShareStatus()
   const reorderable = show('sidebar.folderReorder')
   const noSensors = useSensors()
   const headerControl = surface.narrow ? 'h-10 w-10' : 'h-7 w-7'
@@ -1919,6 +1924,18 @@ export function SessionSidebar({
                         <ChartColumn className="h-4 w-4" />
                       </Button>
                     ),
+                  },
+                ]
+              : []),
+            // 10a. Shared Links (CTR-0301, CTR-0220 v4, PRP-0288): every read-only chat link, with a bulk stop.
+            // Only while chat sharing is on (the Desktop app has it off); Admin-only and wide-only.
+            ...(shareStatus?.enabled && show('sidebar.shares')
+              ? [
+                  {
+                    id: 'shares',
+                    label: 'Shared Links',
+                    icon: <Link2 className="h-4 w-4" />,
+                    node: <SharedLinksManager />,
                   },
                 ]
               : []),

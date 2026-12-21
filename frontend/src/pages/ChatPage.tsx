@@ -12,6 +12,7 @@ import { PipelineManager } from '@/components/PipelineManager'
 import { PrivacyScreenToggle } from '@/components/PrivacyScreenToggle'
 import { RunTargetSheet } from '@/components/RunTargetSheet'
 import { SessionSidebar } from '@/components/SessionSidebar'
+import { ShareChatButton } from '@/components/ShareChatDialog'
 import { TemporaryChatToggle } from '@/components/TemporaryChatToggle'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
@@ -338,6 +339,10 @@ export function ChatPage() {
 
   const topRightToggles = (
     <>
+      {/* Share chat (CTR-0301, PRP-0288): left of Conversation size, every tier, a stored chat only. */}
+      {isEntryVisible(surface, 'header.share') && (
+        <ShareChatButton threadId={threadId} stored={!temp.isTemporary && !loadFailed && Boolean(currentChatStored)} />
+      )}
       <ConversationZoomControl />
       <PrivacyScreenToggle />
       <TemporaryChatToggle isTemporary={temp.isTemporary} onEnter={temp.enter} onExit={temp.exit} />

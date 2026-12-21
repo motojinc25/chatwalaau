@@ -240,6 +240,12 @@ GROUPS: tuple[SettingGroup, ...] = (
         "OpenAI-compatible API: limits",
         "Request, token and concurrency limits for POST /v1/responses only. 0 = no limit. Counted per server process.",
     ),
+    # PRP-0288 (CTR-0198 v12, UDR-0268 D5): who may create read-only chat links.
+    SettingGroup(
+        "sharing",
+        "Chat sharing",
+        "Who may create read-only links to a chat.",
+    ),
 )
 
 
@@ -2017,6 +2023,31 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         "str",
         SCOPE_RUNTIME,
         help="IANA time zone in which the day and month limits reset, for example Asia/Tokyo. Default UTC.",
+    ),
+    # ---- Chat sharing (PRP-0288, CTR-0300, UDR-0268 D5) ---------------------
+    # Gates whose floor is enforced elsewhere (UDR-0149): every write to this store is
+    # CTR-0083 gated, and the feature itself stays behind CHAT_SHARING_ENABLED in .env.
+    SettingDescriptor(
+        "share_users_allowed",
+        "Users may share chats",
+        "sharing",
+        "bool",
+        SCOPE_RUNTIME,
+        help=(
+            "Let people with the Entra role User create read-only links to their chats. Off: only Admins (and ID/"
+            "password, API keys, this machine) can share. Existing links keep working until stopped."
+        ),
+    ),
+    SettingDescriptor(
+        "share_public_allowed",
+        "Allow public links",
+        "sharing",
+        "bool",
+        SCOPE_RUNTIME,
+        help=(
+            "Allow links that anyone who has them can open. Off: new links need an access key. Existing public "
+            "links keep working until stopped or expired."
+        ),
     ),
 )
 

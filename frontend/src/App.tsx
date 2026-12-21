@@ -1,10 +1,15 @@
+import { Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthGuard } from './components/AuthGuard'
 import { BootGate } from './components/BootGate'
 import { PrivacyScreenProvider } from './components/PrivacyScreenProvider'
+import { lazyWithReload } from './lib/lazy-with-reload'
 import { ChatPage } from './pages/ChatPage'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+
+// A shared chat (CTR-0301, PRP-0288): outside AuthGuard, loaded only when a /share/ link is opened.
+const SharedChatPage = lazyWithReload(() => import('./pages/SharedChatPage'))
 
 export function App() {
   // BootGate (CTR-0096 v3, UDR-0092 D2) wraps EVERY route, including /login: a
@@ -29,6 +34,14 @@ export function App() {
               }
             />
             <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/share/:token"
+              element={
+                <Suspense fallback={null}>
+                  <SharedChatPage />
+                </Suspense>
+              }
+            />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </BrowserRouter>

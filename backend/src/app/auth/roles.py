@@ -104,6 +104,12 @@ RULES: tuple[Rule, ...] = (
     Rule("*", "/api/discussions", USER),
     # Ontologies are shared work, like chats (Q1).
     Rule("*", "/api/ontology", USER),
+    # Chat shares (CTR-0298 v2, PRP-0288, UDR-0268 D5): the list of every share and the bulk stop are the Admins';
+    # status, create, a chat's share and stopping one's own are the chat's. The snapshot read is public.
+    Rule("GET", "/api/shares", ADMIN, exact=True),
+    Rule("POST", "/api/shares/revoke", ADMIN, exact=True),
+    Rule("*", "/api/shares", USER),
+    Rule("GET", "/api/shared", PUBLIC),
     # Everything else -- keys, settings, models, MCP, skills, agents, harness and workflow authoring, cron,
     # pipelines, webhooks, memory files, the workspace, Live voice, usage -- is ADMIN by the fallback below.
 )

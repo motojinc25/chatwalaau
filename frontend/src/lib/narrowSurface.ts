@@ -38,6 +38,7 @@ export type EntryId =
   | 'sidebar.mcpTools'
   | 'sidebar.skills'
   | 'sidebar.apiKeys'
+  | 'sidebar.shares'
   // composer control row (CTR-0221)
   | 'toolbar.runTargetAction'
   | 'toolbar.harnessProject'
@@ -68,6 +69,7 @@ export type EntryId =
   // page header
   | 'header.privacy'
   | 'header.temporary'
+  | 'header.share'
 
 export type EntryPolicy = 'all' | 'wide-only'
 
@@ -101,6 +103,8 @@ export const ENTRY_POLICY: Record<EntryId, EntryPolicy> = {
   'sidebar.skills': 'wide-only',
   // PRP-0253 (CTR-0284): the API Keys screen is a ~90% modal like Skills, so wide-only.
   'sidebar.apiKeys': 'wide-only',
+  // PRP-0288 (CTR-0301): Shared Links is a large table dialog, like the Decision log.
+  'sidebar.shares': 'wide-only',
   // PRP-0184 / UDR-0166 D1: `toolbar.model`, `toolbar.modelOptions` and
   // `toolbar.structuredOutput` are GONE from this table with the controls they gated.
   // Model, reasoning effort and structured output are configured on the run-target, so
@@ -149,6 +153,8 @@ export const ENTRY_POLICY: Record<EntryId, EntryPolicy> = {
   'fileLink.open': 'wide-only',
   'header.privacy': 'all',
   'header.temporary': 'all',
+  // PRP-0288 (CTR-0301): Share chat is offered on every tier.
+  'header.share': 'all',
 }
 
 /**

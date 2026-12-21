@@ -17,7 +17,8 @@
  */
 
 const INSTALLED_MARK = '__chatwalaauAuthFetchInstalled' as const
-const AUTH_PATHS_BYPASS = ['/api/auth/login', '/api/auth/logout', '/api/auth/me', '/api/auth/status']
+// '/api/shared/' (PRP-0288): a shared chat is read without signing in and never asks for it.
+const AUTH_PATHS_BYPASS = ['/api/auth/login', '/api/auth/logout', '/api/auth/me', '/api/auth/status', '/api/shared/']
 
 type AuthRequiredListener = () => void
 

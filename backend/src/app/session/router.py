@@ -51,6 +51,7 @@ from app.session.storage import (
     write_folder_index,
 )
 from app.session.upload_refs import copy_referenced_uploads, rewrite_upload_refs
+from app.sharing.router import revoke_for_removed_chat
 
 logger = logging.getLogger(__name__)
 
@@ -1842,6 +1843,9 @@ async def archive_session(thread_id: str) -> dict[str, str]:
     except Exception:  # best-effort, like the uploads: the chat is already archived
         logger.warning("Archived session %s but could not move its harness snapshots", thread_id, exc_info=True)
 
+    # CTR-0015 v13 (PRP-0288): an archived chat's share link stops at once.
+    await run_in_threadpool(revoke_for_removed_chat, thread_id)
+
     logger.info("Archived session %s -> %s", thread_id, dest)
     return {"status": "archived", "thread_id": thread_id}
 
@@ -1883,6 +1887,8 @@ async def delete_session(thread_id: str) -> dict[str, str]:
         # is a leak -- today a deleted conversation kept a live runtime (and its shell
         # process) until LRU evicted it 32 conversations later.
         await _reset_harness_conversation(thread_id, reason="session_deleted")
+        # CTR-0015 v13 (PRP-0288): a deleted chat's share link stops at once.
+        await run_in_threadpool(revoke_for_removed_chat, thread_id)
 
         logger.info("Deleted session: %s", thread_id)
         return {"status": "deleted", "thread_id": thread_id}

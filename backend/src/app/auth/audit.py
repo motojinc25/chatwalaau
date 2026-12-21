@@ -19,7 +19,19 @@ _logger = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 
 #: Events written to the log.
-EVENTS = frozenset({"sign_in", "sign_in_refused", "sign_out", "revoke_all", "password_throttled", "request"})
+EVENTS = frozenset(
+    {
+        "sign_in",
+        "sign_in_refused",
+        "sign_out",
+        "revoke_all",
+        "password_throttled",
+        "request",
+        # Chat sharing (PRP-0288, CTR-0300): never the link token or the access key.
+        "share_created",
+        "share_revoked",
+    }
+)
 
 
 def _path() -> Path | None:

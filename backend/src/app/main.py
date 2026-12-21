@@ -627,6 +627,14 @@ app.include_router(memory_editor_router)
 app.include_router(session_router)
 app.include_router(translation_router)
 
+# Chat sharing (CTR-0300, PRP-0288, UDR-0268): management under /api/shares (CTR-0083) and the public snapshot read
+# under /api/shared (no credential). Always mounted; CHAT_SHARING_ENABLED=false answers 404 inside the routes.
+from app.sharing.router import public_router as shared_public_router
+from app.sharing.router import router as shares_router
+
+app.include_router(shares_router)
+app.include_router(shared_public_router)
+
 # AI Discussion API and phase stream (CTR-0272 / CTR-0273, PRP-0232, UDR-0215). Always mounted:
 # a discussion needs a chat model like any chat, and every endpoint consumes CTR-0083.
 from app.discussion.router import router as discussion_router
@@ -999,6 +1007,7 @@ if dist_path is not None:
     # no longer exist on disk -> 404 "Failed to fetch dynamically imported module". The
     # hashed assets themselves are immutable and safe to cache for a long time.
     _INDEX_NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+    _SHARE_PAGE_HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
@@ -1007,4 +1016,7 @@ if dist_path is not None:
         # A real file other than the SPA shell (e.g. favicon) -- serve as-is.
         if resolved.is_file() and resolved.is_relative_to(dist_path) and resolved.name != "index.html":
             return FileResponse(resolved)
+        if full_path.startswith("share/"):
+            # A shared chat (PRP-0288, UDR-0268 D3): not indexed, and its link never leaks as a Referer.
+            return FileResponse(dist_path / "index.html", headers={**_INDEX_NO_CACHE, **_SHARE_PAGE_HEADERS})
         return FileResponse(dist_path / "index.html", headers=_INDEX_NO_CACHE)

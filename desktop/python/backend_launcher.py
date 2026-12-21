@@ -250,6 +250,8 @@ async def serve(cmd: dict[str, Any], control: TextIO) -> int:
     os.environ["APP_HOST"] = LOOPBACK
     os.environ["APP_PORT"] = str(port)
     os.environ["MCP_APPS_SANDBOX_PORT"] = str(int(cmd["sandboxPort"]))
+    # The Desktop app has no chat sharing (PRP-0288, UDR-0268 D6, CTR-0209 v2): the gate is Desktop-owned too.
+    os.environ["CHAT_SHARING_ENABLED"] = "false"
 
     # After the Desktop-owned keys, before app.main: os.environ consumers (catalog ${VAR}
     # references, environment-reading libraries) see the profile .env (UDR-0157 D4).

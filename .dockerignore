@@ -60,6 +60,7 @@ site/backend/.leads/
 
 # ---- Runtime data (operator-side state) ----
 backend/.sessions/
+backend/.shares/
 backend/.uploads/
 backend/.archived/
 backend/.certs/

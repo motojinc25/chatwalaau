@@ -170,6 +170,14 @@ class Settings(BaseSettings):
     # Session
     sessions_dir: str = ".sessions"
 
+    # Chat sharing (CTR-0300, PRP-0288, UDR-0268). CHAT_SHARING_ENABLED is the gate (the Desktop launcher sets it
+    # to false, D6); SHARES_DIR holds the share index, snapshots and copied images. The two App Settings refuse new
+    # shares by Users and new Public shares (D5).
+    chat_sharing_enabled: bool = True
+    shares_dir: str = ".shares"
+    share_users_allowed: bool = True
+    share_public_allowed: bool = True
+
     # Token Usage Ledger (CTR-0200, PRP-0158 / UDR-0136 D1/D2). Append-only monthly
     # JSONL of token consumption. Deliberately its OWN directory and NOT a file under
     # SESSIONS_DIR: deleting a chat unlinks there, the Temporary Chat sweep unlinks
