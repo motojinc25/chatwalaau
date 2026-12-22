@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from agent_framework.exceptions import ChatClientInvalidRequestException
 from agent_framework_openai import OpenAIChatClient
 
 from app import models_catalog
@@ -32,6 +33,7 @@ from app.providers.structured import (
     dedupe_wire_input,
     drop_orphan_outputs,
     effective_schema,
+    has_native_search_history,
     has_structured_format,
     orphan_outputs,
     pairing_undecidable,
@@ -39,6 +41,7 @@ from app.providers.structured import (
     strip_web_search,
     summarize_removed,
     unanswered_calls,
+    without_native_search_history,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,7 +98,23 @@ class _StructuredOutputMixin:
         # `dedupe_wire_input` stays as the second layer (UDR-0131 D2). Inert when there
         # is nothing to collapse.
         messages = collapse_duplicate_messages(messages)
-        run_options = await super()._prepare_options(messages, options, *args, **kwargs)  # type: ignore[misc]
+        try:
+            run_options = await super()._prepare_options(messages, options, *args, **kwargs)  # type: ignore[misc]
+        except ChatClientInvalidRequestException:
+            # PRP-0289 (UDR-0269 D3.2): agent-framework-openai 1.19.0 (#10260) replays native
+            # search history in a stateless request and rejects a group whose reasoning cannot
+            # be replayed. At 1.18 that history was left out and the turn went through; a
+            # request that cannot be replayed degrades to that wire instead of ending the turn.
+            # Only native search contents are removed, and only once; any other rejection, or
+            # a second one, propagates unchanged.
+            if not has_native_search_history(messages):
+                raise
+            messages = without_native_search_history(messages)
+            run_options = await super()._prepare_options(messages, options, *args, **kwargs)  # type: ignore[misc]
+            logger.warning(
+                "[wire] native search history left out: its reasoning cannot be replayed statelessly "
+                "(agent-framework-openai #10260; the request is sent as before 1.19)"
+            )
         # PRP-0151 C4 / UDR-0129 D8, UDR-0113 posture. MAF 1.15.0's AgentLoopMiddleware
         # stamps `_agent_loop_iteration` into context.options for the length of a
         # harness turn, and no connector filters it back out -- the Responses client

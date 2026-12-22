@@ -9,6 +9,7 @@ and the soft, non-blocking final-message validation (UDR-0058 D4).
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from typing import Any
@@ -491,6 +492,53 @@ def collapse_duplicate_messages(messages: Any) -> Any:
     except Exception:  # a repair must never break the request
         logger.exception("[wire dedup] message-level collapse failed; sending the messages unchanged")
         return messages
+
+
+# ---------------------------------------------------------------------------
+# Native search history (PRP-0289, UDR-0269 D3)
+# ---------------------------------------------------------------------------
+#
+# agent-framework-openai 1.19.0 (#10260) rebuilds `search_tool_call` / `search_tool_result`
+# contents as `web_search_call` / `file_search_call` items in a stateless request and
+# validates them with their reasoning group. A group whose reasoning cannot be replayed
+# raises ChatClientInvalidRequestException before anything is sent; at 1.18 the same
+# contents were simply left out (PRP-0289 M4).
+
+NATIVE_SEARCH_CONTENT_TYPES = frozenset({"search_tool_call", "search_tool_result"})
+
+
+def has_native_search_history(messages: Any) -> bool:
+    """True when any message carries a native (hosted) search call or result content."""
+    if not isinstance(messages, (list, tuple)):
+        return False
+    return any(
+        getattr(content, "type", None) in NATIVE_SEARCH_CONTENT_TYPES
+        for message in messages
+        for content in getattr(message, "contents", None) or []
+    )
+
+
+def without_native_search_history(messages: Any) -> Any:
+    """The messages without native search contents; the caller's objects are never mutated.
+
+    A message left with no contents is dropped. Function calls, reasoning and text are
+    untouched. Returns the input object itself when there is nothing to remove.
+    """
+    if not has_native_search_history(messages):
+        return messages
+    kept: list[Any] = []
+    for message in messages:
+        contents = list(getattr(message, "contents", None) or [])
+        remaining = [c for c in contents if getattr(c, "type", None) not in NATIVE_SEARCH_CONTENT_TYPES]
+        if len(remaining) == len(contents):
+            kept.append(message)
+            continue
+        if not remaining:
+            continue
+        clone = copy.copy(message)
+        clone.contents = remaining
+        kept.append(clone)
+    return kept
 
 
 # ---------------------------------------------------------------------------

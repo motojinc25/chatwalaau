@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 FORMAT = "chatwalaau.harness-session"
 FORMAT_VERSION = 1
 SNAPSHOT_DIR_SUFFIX = ".harness"
+# MAF's session-state key for the completed tool results of a failed run (#10777, core
+# 1.28.0). Upstream's constant is private; the PRP-0289 invariants pin this copy to it.
+PENDING_SETTLEMENT_STATE_KEY = "_pending_function_settlement"
+# Contents bound to the model that produced them (UDR-0141 D7, UDR-0269 D3.1).
+_MODEL_BOUND_CONTENT_TYPES = frozenset({"text_reasoning", "search_tool_call", "search_tool_result"})
 # A WARNING above this size: compacted messages stay stored (marked), so a very long
 # conversation grows its snapshot (PRP-0243 Section 9).
 SIZE_WARNING_BYTES = 50 * 1024 * 1024
@@ -149,16 +154,27 @@ def history_only(session: Any, history_source_id: str, *, strip_reasoning: bool)
     the one MAF generated for the conversation, which keeps the file memory in scope
     (UDR-0224 D7), and no custom id is ever constructed (UDR-0162 D3). When the model
     changed, ``text_reasoning`` contents are dropped: reasoning items and thinking
-    signatures are bound to the model that produced them (UDR-0141 D7).
+    signatures are bound to the model that produced them (UDR-0141 D7). Native search
+    calls and results go with them: agent-framework-openai 1.19.0 replays them as provider
+    items of that model's response (PRP-0289, UDR-0269 D3.1).
+
+    MAF's pending function-settlement record (#10777: the completed tool results of a run
+    that failed) is history the operator saw, so it is kept -- unless the model changed,
+    because its transcript can hold the old model's reasoning (UDR-0269 D4).
     """
     history = session.state.get(history_source_id)
+    settlement = session.state.get(PENDING_SETTLEMENT_STATE_KEY)
     session.state = {}
+    if settlement is not None and not strip_reasoning:
+        session.state[PENDING_SETTLEMENT_STATE_KEY] = settlement
     if isinstance(history, dict):
         messages = list(history.get("messages") or [])
         if strip_reasoning:
             kept = []
             for message in messages:
-                contents = [c for c in (message.contents or []) if getattr(c, "type", None) != "text_reasoning"]
+                contents = [
+                    c for c in (message.contents or []) if getattr(c, "type", None) not in _MODEL_BOUND_CONTENT_TYPES
+                ]
                 if not contents:
                     continue
                 message.contents = contents
@@ -197,6 +213,7 @@ def archive_thread(thread_id: str, archive_dir: Path) -> None:
 __all__ = [
     "FORMAT",
     "FORMAT_VERSION",
+    "PENDING_SETTLEMENT_STATE_KEY",
     "SNAPSHOT_DIR_SUFFIX",
     "archive_thread",
     "delete_thread",

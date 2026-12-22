@@ -1879,9 +1879,9 @@ async def _stream_with_reasoning(
                 # ends the open text message -- the next iteration starts a new paragraph --
                 # and becomes a harness_progress event. The model's history keeps it.
                 if harness_tracker is not None and harness_tracker.observe(update):
-                    # The next loop iteration is a new function-invocation loop, whose
-                    # cumulative usage restarts: close the segment (UDR-0212 D3.3).
-                    usage_fold.new_segment()
+                    # MAF 1.28 keeps one usage cumulative per run: a nudge only ends a
+                    # model call (UDR-0269 D2; a new segment double-counted, PRP-0289 M3).
+                    usage_fold.call_boundary()
                     text_fold.reset()
                     if msg_id is not None:
                         yield encoder.encode(TextMessageEndEvent(type=EventType.TEXT_MESSAGE_END, message_id=msg_id))

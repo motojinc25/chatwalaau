@@ -156,11 +156,13 @@ def _int_keys_minus(total: Mapping[str, Any] | None, start: Mapping[str, Any] | 
 class UsageFold:
     """Usage of one turn: billing axis, context axis and call count (D3.3-D3.5).
 
-    * Within a RUN SEGMENT (one function-invocation loop) a ``replace`` SETS the segment
-      total and an ``append`` / no mode ADDS to it -- upstream ``from_updates`` semantics.
-    * ``new_segment`` closes a segment: the harness loop's injected nudge starts a new
-      function-invocation loop whose cumulative restarts, and so does a retry.
-    * ``call_boundary`` marks the end of a model call (a ``function_result`` after usage).
+    * Within a RUN SEGMENT (one ``agent.run``) a ``replace`` SETS the segment total and an
+      ``append`` / no mode ADDS to it -- upstream ``from_updates`` semantics.
+    * ``new_segment`` closes a segment: a retry or a restart is a new run whose cumulative
+      restarts. The harness loop's injected nudge is NOT one: since MAF 1.28.0 core keeps
+      one cumulative across loop iterations (PRP-0289, UDR-0269 D2).
+    * ``call_boundary`` marks the end of a model call (a ``function_result`` after usage,
+      or a harness nudge).
     * ``turn`` is the sum of segment totals; ``last_call`` the segment total minus the
       total at the last boundary; ``calls`` the model calls that reported usage.
     """
