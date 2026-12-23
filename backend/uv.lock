@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "agent-framework-ag-ui"
-version = "1.8.3"
+version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ag-ui-protocol" },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "sse-starlette" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/b5/23c3af101b547324c8c8e4c28984a686b8b0ebd002de390048eb570a3de4/agent_framework_ag_ui-1.8.3.tar.gz", hash = "sha256:93cc61c55f56a5309fcf932a1385b67f886a3196dc638708e9114eb0aecc66c4", size = 533638, upload-time = "2026-12-15T21:06:58.754Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/af/453b7b89021dab8c8b56bf997a922091386dfdf64e8d4775b221e9d46686/agent_framework_ag_ui-1.9.0.tar.gz", hash = "sha256:18b99a97e8835d0d3485bec94af844b384b4df32b55b6fe01bea2b1c7ba40d64", size = 535943, upload-time = "2026-12-18T16:31:01.592Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/c0/65a506d7ec44a320093160fc7526ac1703803f0bdd4f1ffd35cc0fd50ba0/agent_framework_ag_ui-1.8.3-py3-none-any.whl", hash = "sha256:a4c1331daddb04658554d9123f161046369f8d52597e460a102821e83d9906b6", size = 235867, upload-time = "2026-12-15T21:07:20.682Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/a6/97b25174f1cc2c2b1a54ee4bdfac4631e731cd95ba12f4626005a69d4ec2/agent_framework_ag_ui-1.9.0-py3-none-any.whl", hash = "sha256:231488ab2ad98b7bcb268d9693ad5ef00841abe483efe377a6aa52a7c2c60184", size = 235932, upload-time = "2026-12-18T16:31:14.462Z" },
 ]
 
 [[package]]
@@ -51,7 +51,7 @@ wheels = [
 
 [[package]]
 name = "agent-framework-core"
-version = "1.28.0"
+version = "1.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "msgspec" },
@@ -62,9 +62,9 @@ dependencies = [
     { name = "regex" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/fd/b7542e6a35aa2e83d85af76772732d397b14637a31ddbf2881298832834a/agent_framework_core-1.28.0.tar.gz", hash = "sha256:8402a5d0c7da8c5bfc6c24c7c2fc3295a84c399de3308d933310e04f5df3f3f9", size = 857025, upload-time = "2026-12-15T21:07:05.04Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fa/2b/075148887930dfe9bcc322e8121520ac07e9243fbd28d2a95644e631d210/agent_framework_core-1.29.0.tar.gz", hash = "sha256:e5e298539e01c0dfb19ba0f425dfbba558ceebccd1d1b57d9350d334d3fc81b8", size = 869833, upload-time = "2026-12-18T16:31:04.846Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/f4/4c40b248ae3f4e29cdbf1a532c48ad42e68cc8fce020db45a1bc6c6520d6/agent_framework_core-1.28.0-py3-none-any.whl", hash = "sha256:bd2143854248e10b8a46c24586e585661cc14f6b8598b57fe2523e9fe45f01d5", size = 918698, upload-time = "2026-12-15T21:07:25.997Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/66/0df9a263c4a995fa1bc6b65c8786b75c19aca983600e3a01993e756e3802/agent_framework_core-1.29.0-py3-none-any.whl", hash = "sha256:aee12a887e0b27e19e317808a779d32c39eaf57502dc42d46eb8aa744b54db77", size = 932412, upload-time = "2026-12-18T16:31:17.39Z" },
 ]
 
 [[package]]
@@ -118,28 +118,28 @@ wheels = [
 
 [[package]]
 name = "agent-framework-openai"
-version = "1.19.0"
+version = "1.19.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-framework-core" },
     { name = "openai" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f8/d3/30b1fa4374acb4250bdb25fd8fd078001e78b6e02083e62ebeb945648fb7/agent_framework_openai-1.19.0.tar.gz", hash = "sha256:224d3db2182a5f76351f03d4f2a291b441018e202eb0945fa61663d26a93d4ed", size = 83213, upload-time = "2026-12-15T21:07:15.568Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/ef/5d8412a390b2d31f985242e6d4c064c379fc00d9e152030cfbf0538f4577/agent_framework_openai-1.19.1.tar.gz", hash = "sha256:f5f7645243a68d02fdc09c0cd26e8011fa0335e1565ef57d83543843a3208a7d", size = 83685, upload-time = "2026-12-18T16:31:10.459Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/b9/99d11e339a482d1b05069ff24cbc3c6638bbd574af09ce31deab3f3802c1/agent_framework_openai-1.19.0-py3-none-any.whl", hash = "sha256:45270c3a2fa4db871ae33f22b68ae89b7d74f1240f79ad60876d1281e0242b3f", size = 87606, upload-time = "2026-12-15T21:07:36.792Z" },
+    { url = "https://files.pythonhosted.org/packages/79/0d/8c6a36982e759a467b86bf92e3bce139c99984d648a1e0146b1d1b9166ca/agent_framework_openai-1.19.1-py3-none-any.whl", hash = "sha256:49f1ba6e4962e52b4d25760bc382e86115e2a5cb0021e64c28e8cf64f097b476", size = 88118, upload-time = "2026-12-18T16:31:23.798Z" },
 ]
 
 [[package]]
 name = "agent-framework-tools"
-version = "1.0.0b261208"
+version = "1.0.0b261218"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-framework-core" },
     { name = "psutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/e2/fc68eb320169b8ee9c14581fbdd306f9169cb1e183fa9f5eb2b7e052cfbe/agent_framework_tools-1.0.0b261208.tar.gz", hash = "sha256:73d0cf19eb95f43c9d36f133e8378d357857ef06ed6edb86bbb9c07040069ab4", size = 47166, upload-time = "2026-12-08T14:46:21.271Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/e9/9a78cf48914910e00e2cf537aa1484f24c8ead10314aeec277bd12dedaa4/agent_framework_tools-1.0.0b261218.tar.gz", hash = "sha256:83e82541a0761c887084ff8b9ade1f117966f19acd465c1fd2cb9dfbbc16785c", size = 52896, upload-time = "2026-12-18T16:31:11.706Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/84/f1baaf18bfe4cd8061dc42fd16fa75c3b57d5e7d0bd049e008ca96b41eaf/agent_framework_tools-1.0.0b261208-py3-none-any.whl", hash = "sha256:ad13e65e4a1770e093e49f03364d5d0d636ab3457a21b65f10d9f28e4412e855", size = 51703, upload-time = "2026-12-08T14:46:51.658Z" },
+    { url = "https://files.pythonhosted.org/packages/be/41/3f737bd88f393ba9fd80eb023ce2841ecb43d26978e30059300384cfb9c0/agent_framework_tools-1.0.0b261218-py3-none-any.whl", hash = "sha256:3cb9637b9b41a213f88683979aa86b85aa644c4465bd1f8c122c15e46f95acb6", size = 56543, upload-time = "2026-12-18T16:31:25.312Z" },
 ]
 
 [[package]]
@@ -597,7 +597,7 @@ wheels = [
 
 [[package]]
 name = "chatwalaau"
-version = "0.245.0"
+version = "0.246.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-framework-ag-ui" },
@@ -650,14 +650,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agent-framework-ag-ui", specifier = "==1.8.3" },
+    { name = "agent-framework-ag-ui", specifier = "==1.9.0" },
     { name = "agent-framework-anthropic", specifier = "==1.0.0b261215" },
-    { name = "agent-framework-core", specifier = "==1.28.0" },
+    { name = "agent-framework-core", specifier = "==1.29.0" },
     { name = "agent-framework-declarative", specifier = "==2.0.0" },
     { name = "agent-framework-foundry", specifier = "==2.1.0" },
     { name = "agent-framework-monty", specifier = "==1.0.0b261208" },
-    { name = "agent-framework-openai", specifier = "==1.19.0" },
-    { name = "agent-framework-tools", specifier = "==1.0.0b261208" },
+    { name = "agent-framework-openai", specifier = "==1.19.1" },
+    { name = "agent-framework-tools", specifier = "==1.0.0b261218" },
     { name = "av", specifier = ">=12.0" },
     { name = "azure-identity", specifier = ">=1.23.0" },
     { name = "chatwalaau-computer-use", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = ">=0.2,<0.3" },

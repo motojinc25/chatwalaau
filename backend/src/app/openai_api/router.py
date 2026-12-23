@@ -36,7 +36,7 @@ from starlette.background import BackgroundTask
 
 from app import providers
 from app.agent import knowledge_narrowing
-from app.agent.stream_merge import ArgumentFold, TextFold, UsageFold, fold_contents, is_refusal, merge_mode
+from app.agent.stream_merge import ArgumentFold, TextFold, UsageFold, fold_contents, is_refusal, merge_mode, stream_part
 from app.agent.temporary import is_temporary, new_temporary_thread_id, schedule_sweep, set_temporary_run
 from app.agui.agent_registry import AgentRegistry
 from app.auth import Identity, verify_api_key_strict
@@ -459,7 +459,10 @@ async def _stream_responses(
 
                 if content_type == "text":
                     text = text_fold.feed(
-                        getattr(content, "text", ""), merge_mode(content), refusal=is_refusal(content)
+                        getattr(content, "text", ""),
+                        merge_mode(content),
+                        refusal=is_refusal(content),
+                        part=stream_part(content),
                     )
                     if not text:
                         continue

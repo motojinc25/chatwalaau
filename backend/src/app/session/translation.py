@@ -283,7 +283,7 @@ async def translate(
     from agent_framework import Message
 
     from app import providers
-    from app.agent.stream_merge import TextFold, UsageFold, is_refusal, merge_mode
+    from app.agent.stream_merge import TextFold, UsageFold, is_refusal, merge_mode, stream_part
     from app.agui.agent_registry import _build_chat_client
     from app.agui.token_usage import turn_summary
 
@@ -308,7 +308,10 @@ async def translate(
                 if kind == "text":
                     refused = refused or is_refusal(content)
                     delta = text_fold.feed(
-                        getattr(content, "text", None), merge_mode(content), refusal=is_refusal(content)
+                        getattr(content, "text", None),
+                        merge_mode(content),
+                        refusal=is_refusal(content),
+                        part=stream_part(content),
                     )
                     if delta:
                         raw.append(delta)

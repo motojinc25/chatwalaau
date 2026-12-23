@@ -29,7 +29,7 @@ import re
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from app.agent.stream_merge import ArgumentFold, TextFold, UsageFold, is_refusal, merge_mode
+from app.agent.stream_merge import ArgumentFold, TextFold, UsageFold, is_refusal, merge_mode, stream_part
 from app.agui.sanitize import sanitize_text
 
 if TYPE_CHECKING:
@@ -223,7 +223,10 @@ async def run_delegated_agent(
                 ctype = getattr(content, "type", None)
                 if ctype == "text":
                     text = text_fold.feed(
-                        getattr(content, "text", None), merge_mode(content), refusal=is_refusal(content)
+                        getattr(content, "text", None),
+                        merge_mode(content),
+                        refusal=is_refusal(content),
+                        part=stream_part(content),
                     )
                     if text:
                         text_parts.append(text)

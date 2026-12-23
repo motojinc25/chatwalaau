@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 REPLACE = "replace"
+# Between two reasoning-summary parts of one reasoning item (PRP-0290, UDR-0270 D2): each
+# part is a short titled paragraph; joined without a break they read as one run-on line.
+REASONING_PART_SEPARATOR = "\n\n"
 
 
 def merge_mode(content: Any) -> str | None:
@@ -57,6 +60,19 @@ def is_refusal(content: Any) -> bool:
     return (kind or props.get("model_output_kind")) == "refusal"
 
 
+def stream_part(content: Any) -> str | None:
+    """The content's stream part key, ``core.stream_part_id`` (MAF 1.29.0, #10799), or ``None``.
+
+    The OpenAI connector gives each Responses output-text part and each reasoning-summary
+    part its own opaque key; a ``.done`` event's ``replace`` carries the FULL text of that
+    part only. ``None`` for every other producer and for a pre-1.29 content.
+    """
+    props = getattr(content, "additional_properties", None)
+    core = props.get("core") if isinstance(props, dict) else None
+    part = core.get("stream_part_id") if isinstance(core, dict) else None
+    return part if isinstance(part, str) and part else None
+
+
 def arguments_text(arguments: Any) -> str:
     """A function call's arguments as the string the wire carries (dicts JSON-encoded)."""
     if arguments is None:
@@ -80,29 +96,42 @@ class TextFold:
     A refusal part (``refusal=True``, see ``is_refusal``) is its OWN run (UDR-0220 D1): its
     ``replace`` is compared with the refusal deltas only, never with the answer text before
     it. ``refusal`` collects every refusal character of the fold and is never reset.
+
+    A content with a stream PART key (``part=stream_part(content)``, MAF 1.29.0) is folded
+    against that part's own text: its ``replace`` is the full text of the part, not of the
+    whole run (PRP-0290, UDR-0270 D2). ``part_separator`` is emitted once before the first
+    non-empty text of every part after the first (the reasoning fold uses a paragraph
+    break between reasoning-summary parts). ``shown`` stays the whole emitted run.
     """
 
-    def __init__(self, label: str = "text") -> None:
+    def __init__(self, label: str = "text", *, part_separator: str = "") -> None:
         self.label = label
+        self.part_separator = part_separator
         self.shown = ""
         self.diverged = 0
         self.refusal = ""
         self._refusal_run: TextFold | None = None
+        self._parts: dict[str, str] = {}
+        self._part: str | None = None
 
     def reset(self) -> None:
         self.shown = ""
+        self._parts = {}
+        self._part = None
         if self._refusal_run is not None:
             self._refusal_run.reset()
 
-    def feed(self, text: str | None, mode: str | None, *, refusal: bool = False) -> str:
+    def feed(self, text: str | None, mode: str | None, *, refusal: bool = False, part: str | None = None) -> str:
         if refusal:
             if self._refusal_run is None:
                 self._refusal_run = TextFold(f"{self.label} refusal")
-            delta = self._refusal_run.feed(text, mode)
+            delta = self._refusal_run.feed(text, mode, part=part)
             self.refusal += delta
             return delta
         if not text:
             return ""
+        if part is not None:
+            return self._feed_part(text, mode, part)
         if mode != REPLACE:
             self.shown += text
             return text
@@ -112,14 +141,39 @@ class TextFold:
             delta = text[len(self.shown) :]
             self.shown = text
             return delta
+        return self._diverge(len(self.shown), len(text))
+
+    def _feed_part(self, text: str, mode: str | None, part: str) -> str:
+        current = self._parts.get(part)
+        if mode == REPLACE and current is not None:
+            if text == current:
+                return ""
+            if text.startswith(current) and part == self._part:
+                delta = text[len(current) :]
+                self._parts[part] = text
+                self.shown += delta
+                return delta
+            # An earlier part cannot be extended in an append-only stream.
+            return self._diverge(len(current), len(text))
+        prefix = ""
+        if part != self._part:
+            if current is None and self.shown and self.part_separator:
+                prefix = self.part_separator
+            self._part = part
+        self._parts[part] = (current or "") + text
+        out = prefix + text
+        self.shown += out
+        return out
+
+    def _diverge(self, shown: int, replacement: int) -> str:
         self.diverged += 1
         logger.warning(
             "[stream merge] a %s replace does not extend the streamed %s (shown %d chars, "
             "replacement %d chars); the shown text is kept (UDR-0212 D3.1)",
             self.label,
             self.label,
-            len(self.shown),
-            len(text),
+            shown,
+            replacement,
         )
         return ""
 
@@ -231,7 +285,7 @@ def fold_contents(contents: Iterable[Any]) -> FoldResult:
     out: list[Any] = []
     usage = UsageFold()
     text = TextFold("text")
-    reasoning = TextFold("reasoning")
+    reasoning = TextFold("reasoning", part_separator=REASONING_PART_SEPARATOR)
     args = ArgumentFold()
     calls: dict[str, int] = {}
     names: dict[str, str] = {}
@@ -241,13 +295,15 @@ def fold_contents(contents: Iterable[Any]) -> FoldResult:
         mode = merge_mode(content)
         if kind == "text":
             reasoning.reset()
-            delta = text.feed(getattr(content, "text", None), mode, refusal=is_refusal(content))
+            delta = text.feed(
+                getattr(content, "text", None), mode, refusal=is_refusal(content), part=stream_part(content)
+            )
             if delta:
                 out.append(Content.from_text(text=delta))
             elif getattr(content, "annotations", None) and not getattr(content, "text", None):
                 out.append(content)
         elif kind == "text_reasoning":
-            delta = reasoning.feed(getattr(content, "text", None), mode)
+            delta = reasoning.feed(getattr(content, "text", None), mode, part=stream_part(content))
             if delta:
                 out.append(Content.from_text_reasoning(text=delta))
         elif kind == "function_call":

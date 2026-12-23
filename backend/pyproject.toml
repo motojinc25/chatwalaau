@@ -1,6 +1,6 @@
 [project]
 name = "chatwalaau"
-version = "0.245.0"
+version = "0.246.0"
 description = "ChatWalaʻau -- The localhost AI Agent. Named in Hawaiian, built in Hawaiʻi."
 readme = "README.md"
 license = "Apache-2.0"
@@ -57,15 +57,16 @@ dependencies = [
     #
     # The family does NOT share a version line (UDR-0109 D1, carried by UDR-0129 D1
     # and reaffirmed unamended by UDR-0131 D1, UDR-0139 D1, UDR-0162 D1, UDR-0164 D1
-    # UDR-0197 D1, UDR-0198 D1, UDR-0212 D1, UDR-0221 D1, UDR-0228 D1, UDR-0229 D1, UDR-0266 D1, UDR-0267 D1 and UDR-0269 D1): each package is pinned at the version
-    # published in the SAME release wave as `agent-framework==1.28.0` (2026-12-15), so the declared set and
+    # UDR-0197 D1, UDR-0198 D1, UDR-0212 D1, UDR-0221 D1, UDR-0228 D1, UDR-0229 D1, UDR-0266 D1, UDR-0267 D1, UDR-0269 D1 and UDR-0270 D1): each package is pinned at the version
+    # published in the SAME release wave as `agent-framework==1.29.0` (2026-12-18), so the declared set and
     # the resolved set are identical for uv.lock AND for a bare `pip install chatwalaau`.
     #
     # A package that published NO artifact in the target wave is HELD at its current
     # pin, and REJOINS at the first wave that does publish it -- at that wave's
-    # build, in ONE step, however many waves it missed. In the 1.28.0 wave
-    # agent-framework-declarative (2.0.0), -tools and -monty (1.0.0b261208) are held:
-    # none published a 1.28-wave build; -openai and -anthropic rejoin (UDR-0269 D1).
+    # build, in ONE step, however many waves it missed. In the 1.29.0 wave
+    # agent-framework-anthropic (1.0.0b261215), -foundry (2.1.0), -declarative (2.0.0) and
+    # -monty (1.0.0b261208) are held: none published a 1.29-wave build; -tools rejoins
+    # (UDR-0270 D1).
     #
     # Transitive GA family packages are NOT declared (UDR-0109 D2) but are moved in
     # uv.lock to their wave-consistent GA build (UDR-0162 D2, UDR-0212 D2):
@@ -103,6 +104,7 @@ dependencies = [
     # foundry 1.x), no pull-back (PRP-0287 M1). declarative and foundry are 2.0.0.
     # 1.28.0 moves 5 packages (PRP-0289 M1), no SDK. 1.29.0 exists, but nothing needs pulling
     # back: the closure holds only exactly pinned family packages (UDR-0238 D1).
+    # 1.29.0 is the newest wave: 4 moves (PRP-0290 M1), no SDK, no pull-back.
     #
     # PRP-0257 / UDR-0238 D1: the CORE is declared, never the umbrella `agent-framework`
     # (= agent-framework-core[all], every connector and its SDK). The runtime closure's
@@ -110,8 +112,8 @@ dependencies = [
     # when app/ imports it, and is then declared and exactly pinned (UDR-0109 D2). The
     # switch removed 114 packages from the closure (claude-agent-sdk, foundry-local-sdk,
     # hyperlight-sandbox, botocore, ...) and moved none (UDR-0238 D2).
-    "agent-framework-core==1.28.0",
-    "agent-framework-ag-ui==1.8.3",
+    "agent-framework-core==1.29.0",
+    "agent-framework-ag-ui==1.9.0",
     # NOTE (PRP-0183, UDR-0165 D4): `agent-framework-devui` is deliberately NOT
     # declared. The DevUI integration is removed from the product, so nothing in
     # `app/` imports or subclasses it and UDR-0109 D2 no longer requires a
@@ -135,7 +137,10 @@ dependencies = [
     # 1.0.0b261022 (#9469) gives stateless shells no inherited stdin -- what
     # WorkspaceShellTool's own runner already does (UDR-0157 D3); #9453 renames the
     # Docker shell's extra run args (not used) (PRP-0238 Section 8).
-    "agent-framework-tools==1.0.0b261208",
+    # 1.0.0b261218 adds structured shell logs (#10800), syntax-error reports (#10675) and a
+    # `kind` option, all on upstream's own run path; WorkspaceShellTool overrides run() and
+    # `_stateless_argv` is unchanged (PRP-0290 Section 7). REJOINS after one held wave.
+    "agent-framework-tools==1.0.0b261218",
     # CodeAct compute sandbox (PRP-0193, UDR-0175 D10). DECLARED because ChatWalaʻau
     # SUBCLASSES it: app/agent/codeact `ChatWalaauCodeActProvider(MontyCodeActProvider)`
     # and `OffLoopExecuteCodeTool(MontyExecuteCodeTool)`, which overrides the private
@@ -194,7 +199,9 @@ dependencies = [
     # 1.19.0 (#10260) replays native search history (web_search_call / file_search_call) in
     # a stateless request and rejects a group whose reasoning cannot be replayed; the seam
     # falls back to the 1.18 wire for that case (UDR-0269 D3.2). REJOINS after one held wave.
-    "agent-framework-openai==1.19.0",
+    # 1.19.1 (#10799) tags every streamed text / reasoning part with core.stream_part_id; the
+    # stream fold reads it (UDR-0270 D2).
+    "agent-framework-openai==1.19.1",
     # Anthropic (Claude) base-model provider, Direct + Foundry hostings
     # (PRP-0069, UDR-0045 D8). Already resolved transitively via
     # agent-framework-core[all]; declared explicitly to guarantee the capability.

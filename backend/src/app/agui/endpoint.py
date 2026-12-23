@@ -58,7 +58,15 @@ from app.agent.declarative import active_spec
 from app.agent.harness.progress import HARNESS_PROGRESS_EVENT, HarnessRunTracker, is_progress_tool
 from app.agent.identity import load_identity
 from app.agent.prompt_dump import dump_prompt
-from app.agent.stream_merge import ArgumentFold, TextFold, UsageFold, is_refusal, merge_mode
+from app.agent.stream_merge import (
+    REASONING_PART_SEPARATOR,
+    ArgumentFold,
+    TextFold,
+    UsageFold,
+    is_refusal,
+    merge_mode,
+    stream_part,
+)
 from app.agent.temporary import schedule_sweep, set_temporary_run, temporary_path
 from app.agent.user_memory import session_user_profile_snapshot
 from app.agent.web_search_gate import (
@@ -1465,7 +1473,7 @@ async def _stream_with_reasoning(
     # this endpoint never interprets `merge_mode` itself.
     usage_fold = UsageFold()
     text_fold = TextFold("text")
-    reasoning_fold = TextFold("reasoning")
+    reasoning_fold = TextFold("reasoning", part_separator=REASONING_PART_SEPARATOR)
     argument_fold = ArgumentFold()
     turn_usage: dict[str, Any] | None = None
     last_usage: dict[str, Any] | None = None
@@ -1902,7 +1910,9 @@ async def _stream_with_reasoning(
                         # what was not streamed yet (usually nothing).
                         if reasoning_msg_id is None:
                             reasoning_fold.reset()
-                        text = reasoning_fold.feed(getattr(content, "text", None), merge_mode(content))
+                        text = reasoning_fold.feed(
+                            getattr(content, "text", None), merge_mode(content), part=stream_part(content)
+                        )
                         if not text:
                             continue
                         if reasoning_msg_id is None:
@@ -1936,13 +1946,13 @@ async def _stream_with_reasoning(
                         # the model_refusal event -- never as TEXT_MESSAGE_CONTENT, so it is not
                         # shown, saved or replayed as if the model had answered with it.
                         if is_refusal(content):
-                            text_fold.feed(text, merge_mode(content), refusal=True)
+                            text_fold.feed(text, merge_mode(content), refusal=True, part=stream_part(content))
                             continue
                         # UDR-0212 D3.1: fold BEFORE the sanitizer, whose state must only
                         # ever see each character once. A new message starts a new run.
                         if msg_id is None:
                             text_fold.reset()
-                        text = text_fold.feed(text, merge_mode(content))
+                        text = text_fold.feed(text, merge_mode(content), part=stream_part(content))
                         if not text:
                             continue
                         # UDR-0160 D1/D2: the markup never leaves the backend, so the SPA,
@@ -2488,7 +2498,7 @@ async def _stream_with_reasoning(
             assistant_text_parts.clear()
             final_text_parts.clear()
             text_fold = TextFold("text")
-            reasoning_fold = TextFold("reasoning")
+            reasoning_fold = TextFold("reasoning", part_separator=REASONING_PART_SEPARATOR)
             argument_fold = ArgumentFold()
             text_sanitizer = TextSanitizer()
             tool_call_id = None
