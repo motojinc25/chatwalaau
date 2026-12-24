@@ -44,6 +44,8 @@ _KNOWN_TOP_KEYS = {
     "codeAct",
     # PRP-0244 / UDR-0225 D5: the project rules opt-in (`enabled`, default false).
     "projectRules",
+    # PRP-0291 / UDR-0271 D5: the OpenUI visual-answer opt-in (`enabled`, default false).
+    "openUI",
     # "toolApproval" is deliberately NOT here (UDR-0119 D6): it is reported by a
     # dedicated warning in map_document rather than the generic unknown-field one.
     "toolApproval",
@@ -340,6 +342,7 @@ def map_document(
     web_search = _block(data, "webSearch", warnings)
     code_act = _block(data, "codeAct", warnings)
     project_rules = _block(data, "projectRules", warnings)
+    openui = _block(data, "openUI", warnings)
     # `fileAccess.disableWriteToolApproval` is no longer read (PRP-0179, UDR-0161 D6):
     # no harness tool asks for approval, so the key asks for what the harness already
     # does. It is ignored WITHOUT a warning -- a warning would make the agent
@@ -384,6 +387,7 @@ def map_document(
         web_search_disabled=_bool(web_search, "disabled", "webSearch", warnings),
         code_act_disabled=_bool(code_act, "disabled", "codeAct", warnings),
         project_rules_enabled=_bool(project_rules, "enabled", "projectRules", warnings),
+        openui_enabled=_bool(openui, "enabled", "openUI", warnings),
         loop_max_iterations=loop_max,
         warnings=warnings,
     )

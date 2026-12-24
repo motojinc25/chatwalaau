@@ -1,8 +1,11 @@
 allowBuilds:
+  '@openuidev/lang-core': false
   canvas: false
   esbuild: true
 
 # fabric's optional node-canvas (server-side rendering) is never needed for the
 # browser bundle (CTR-0160, PRP-0099); only esbuild runs a build script.
+# @openuidev/lang-core's postinstall sends install telemetry to PostHog; it never
+# runs (CTR-0302, PRP-0291, UDR-0271 D2).
 onlyBuiltDependencies:
   - esbuild

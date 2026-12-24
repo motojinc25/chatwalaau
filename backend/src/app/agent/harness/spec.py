@@ -114,6 +114,9 @@ class HarnessAgentSpec:
     # PRP-0244 / UDR-0225 D5: `projectRules: {enabled: true}` adds the project folder's
     # AGENTS.md / CLAUDE.md as project rules. OFF unless the YAML enables it.
     project_rules_enabled: bool = False
+    # PRP-0291 / UDR-0271 D5: `openUI: {enabled: true}` adds the OpenUI visual-answer guide (CTR-0302) to the
+    # agent instructions. OFF unless the YAML enables it; the App Setting openui_enabled does not apply here.
+    openui_enabled: bool = False
     # None => MAF harness DEFAULT_MAX_ITERATIONS; always clamped to it (D4).
     loop_max_iterations: int | None = None
     # PRP-0243 / UDR-0224 D3: SHA-256 of the YAML text this spec was mapped from, set by

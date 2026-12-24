@@ -1,7 +1,7 @@
 import 'katex/dist/katex.min.css'
 
 import { Check, Copy } from 'lucide-react'
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState } from 'react'
 import type { Components, Options as MarkdownOptions } from 'react-markdown'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -15,6 +15,11 @@ import { remarkCjkStrongEmphasisRescue } from '@/components/markdown/remarkCjkSt
 import { Button } from '@/components/ui/button'
 import { WorkspaceFileLink, WorkspaceImage } from '@/components/WorkspaceFileLink'
 import { isWorkspaceRefUrl, makeWorkspaceUrlTransform, normalizeWorkspaceLinkTarget } from '@/lib/workspace-ref'
+
+// CTR-0302 (PRP-0291, UDR-0271 D6): an `openui-lang` / `openui` fence renders as a visual. Lazy, so the OpenUI
+// renderer and the component library stay out of the main bundle; the code view shows while it loads.
+const OpenUIBlock = lazy(() => import('@/openui/OpenUIBlock'))
+const OPENUI_LANGUAGES = new Set(['openui-lang', 'openui'])
 
 interface MarkdownRendererProps {
   content: string
@@ -109,7 +114,8 @@ function TableBlock({ children, ...props }: React.HTMLAttributes<HTMLTableElemen
 
 const components: Components = {
   code({ className, children, node: _, ...props }) {
-    const match = /language-(\w+)/.exec(className || '')
+    // `[\w-]` so a hyphenated tag such as `openui-lang` is read whole (CTR-0302).
+    const match = /language-([\w-]+)/.exec(className || '')
     const value = String(children).replace(/\n$/, '')
 
     if (!match) {
@@ -124,6 +130,14 @@ const components: Components = {
 
     if (language === 'mermaid') {
       return <MermaidBlock chart={value} />
+    }
+
+    if (OPENUI_LANGUAGES.has(language)) {
+      return (
+        <Suspense fallback={<CodeBlock language={language} value={value} />}>
+          <OpenUIBlock source={value} language={language} />
+        </Suspense>
+      )
     }
 
     return <CodeBlock language={language} value={value} />

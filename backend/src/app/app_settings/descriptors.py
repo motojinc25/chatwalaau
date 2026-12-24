@@ -403,6 +403,18 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         ),
     ),
     SettingDescriptor(
+        "openui_enabled",
+        "Visual answers (OpenUI)",
+        "chat",
+        "bool",
+        SCOPE_RUNTIME,
+        help=(
+            "Let chats answer with visuals -- tables, KPI tiles, charts, tabs -- written as an openui-lang block "
+            "(about 1,200 more prompt tokens a turn). Off: new answers are plain Markdown; stored visuals still "
+            "show. Harness agents use openUI.enabled in their YAML (PRP-0291)."
+        ),
+    ),
+    SettingDescriptor(
         "session_import_max_bytes",
         "Chat import size cap (bytes)",
         "chat",

@@ -89,6 +89,7 @@ from app.computer_use.state import begin_run as begin_computer_use_run
 from app.core import provider_errors
 from app.core.config import settings
 from app.image_gen.tools import current_thread_id as _image_gen_thread_id
+from app.openui import openui_guidance
 from app.providers.structured import soft_validate
 
 logger = logging.getLogger(__name__)
@@ -1705,6 +1706,14 @@ async def _stream_with_reasoning(
                 agent_memory_block=memory_snapshot,
                 temporary=temporary,
             )
+        # OpenUI visual answers (CTR-0302, PRP-0291, UDR-0271 D5): the guide goes to Prompt lane runs of the SPA
+        # only, after the remainder. Never to a harness run (it owns its prompt; its YAML decides) or a Temporary
+        # Chat run (Identity only, UDR-0052 D6). run_instructions() is untouched, so the lanes that share it
+        # (/v1/responses, Teams, Live) never see it.
+        if not harness_run and not temporary and settings.openui_enabled:
+            openui_guide = openui_guidance()
+            if openui_guide:
+                extra_instructions = f"{extra_instructions}\n\n{openui_guide}" if extra_instructions else openui_guide
         if extra_instructions:
             run_options["instructions"] = extra_instructions
 

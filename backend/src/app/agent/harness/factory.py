@@ -506,6 +506,15 @@ def build_harness_runtime(
         agent_instructions = f"{agent_instructions}\n\n{guide}".strip()
         harness_middleware.append(ObservationRetentionMiddleware())
 
+    # PRP-0291 / UDR-0271 D5: the OpenUI visual-answer guide (CTR-0302), only when the YAML opts in with
+    # `openUI: {enabled: true}`. The App Setting openui_enabled governs the Prompt lane, not harness agents.
+    if spec.openui_enabled:
+        from app.openui import openui_guidance
+
+        openui_guide = openui_guidance()
+        if openui_guide:
+            agent_instructions = f"{agent_instructions}\n\n{openui_guide}".strip()
+
     # Workspace-scoped capabilities (UDR-0119 D7): omitted entirely when
     # CODING_WORKSPACE_DIR is unset (the harness degrades gracefully).
     workspace = _workspace_dir()
@@ -722,7 +731,7 @@ def build_harness_runtime(
         _compaction_desc = "off"
     logger.info(
         "Harness agent built: id=%s model=%s tools=%d web_search=%s workspace=%s project=%s project_rules=%s "
-        "skills=%s code_act=%s compaction=%s",
+        "skills=%s code_act=%s openui=%s compaction=%s",
         spec.id,
         spec.model_id,
         len(tools),
@@ -732,6 +741,7 @@ def build_harness_runtime(
         spec.project_rules_enabled and project_root is not None,
         skills_provider is not None,
         any(p is not project_provider for p in context_providers),
+        spec.openui_enabled,
         _compaction_desc,
     )
     return HarnessRuntime(

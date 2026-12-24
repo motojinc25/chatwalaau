@@ -32,6 +32,8 @@ export interface HarnessDocument {
   codeAct?: { disabled?: boolean }
   /** PRP-0244 (UDR-0225 D5): the project folder's AGENTS.md / CLAUDE.md as rules. Off by default. */
   projectRules?: { enabled?: boolean }
+  /** PRP-0291 (UDR-0271 D5): the OpenUI visual-answer guide. Off by default. */
+  openUI?: { enabled?: boolean }
   loop: { maxIterations?: number | null }
 }
 

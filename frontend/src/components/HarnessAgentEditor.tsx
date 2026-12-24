@@ -98,6 +98,7 @@ function emptyDocument(): HarnessDocument {
     webSearch: { disabled: false },
     codeAct: { disabled: false },
     projectRules: { enabled: false },
+    openUI: { enabled: false },
     loop: { maxIterations: null },
   }
 }
@@ -601,6 +602,12 @@ export function HarnessAgentEditor({ open, onOpenChange, editId, onSaved }: Prop
                   checked={!!doc.projectRules?.enabled}
                   onChange={(on) => patch({ projectRules: { enabled: on } })}
                   note="Reads the project folder's AGENTS.md and CLAUDE.md every turn as the project's conventions. Turn on only for folders you trust: they steer an agent whose shell runs without approval."
+                />
+                <SwitchField
+                  label="Visual answers (OpenUI)"
+                  checked={!!doc.openUI?.enabled}
+                  onChange={(on) => patch({ openUI: { enabled: on } })}
+                  note="Lets the agent answer with tables, KPI tiles, charts and tabs drawn in the chat (about 1,200 more prompt tokens a turn). The App Settings switch does not apply to harness agents."
                 />
                 <SwitchField
                   label="Context compaction"
