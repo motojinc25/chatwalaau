@@ -2,15 +2,24 @@
 //
 // Loaded lazily by MarkdownRenderer. The program is parsed with the ChatWalaʻau library: invalid statements are
 // dropped and the rest renders, so a block grows statement by statement while the answer streams. With no root
-// (yet), or when a renderer throws, the block shows as a normal code block. Display only: no toolProvider, no
-// actions (D7).
+// (yet), or when a renderer throws, the block shows as a normal code block. No toolProvider: no Query / Mutation
+// (UDR-0272 D6); button actions become user turns through the chat's host (PRP-0292, UDR-0272 D2 / D3).
 import './devtools-guard'
 
 import { Renderer } from '@openuidev/react-lang'
 import { Code, LayoutDashboard } from 'lucide-react'
-import { Component, type ReactNode, useMemo, useState } from 'react'
+import { Component, type ReactNode, useContext, useMemo, useRef, useState } from 'react'
 import { CodeBlock } from '@/components/CodeBlock'
 import { Button } from '@/components/ui/button'
+import {
+  BlockActionContext,
+  type BlockActions,
+  composeActionMessage,
+  type FormEntry,
+  OpenUIHostContext,
+  openSafeUrl,
+  useOpenUIInteractive,
+} from './interaction'
 import { openuiLibrary } from './library'
 
 interface BoundaryProps {
@@ -48,20 +57,55 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   const code = <CodeBlock language={language} value={source} />
   const renderable = useMemo(() => hasRoot(source), [source])
 
+  // Stage 2 (PRP-0292, UDR-0272 D2 / D3): a continue_conversation action becomes ONE user turn through the chat's
+  // host, and only while this is the latest idle answer; open_url opens http(s) only; every other step is ignored.
+  const host = useContext(OpenUIHostContext)
+  const interactive = useOpenUIInteractive()
+  const staged = useRef<{ formName: string | undefined; entries: FormEntry[] } | null>(null)
+  const actions = useMemo<BlockActions>(
+    () => ({
+      stage: (formName, entries) => {
+        staged.current = { formName, entries }
+      },
+    }),
+    [],
+  )
+  const onAction = (event: {
+    type: string
+    params?: Record<string, unknown>
+    humanFriendlyMessage?: string
+    formName?: string
+  }) => {
+    if (event.type === 'open_url') {
+      if (interactive) openSafeUrl(event.params?.url)
+      return
+    }
+    if (event.type !== 'continue_conversation') return
+    const form = staged.current
+    staged.current = null
+    if (!interactive || !host) return
+    const entries = form && form.formName === event.formName ? form.entries : []
+    const text = composeActionMessage(event.humanFriendlyMessage ?? '', entries, event.params?.context)
+    if (text) host.send(text)
+  }
+
   if (!renderable) return code
 
   return (
     <div className="my-4" data-testid="openui-block">
       <div className={view === 'visual' && !empty ? '' : 'hidden'}>
         <RenderBoundary resetKey={source} fallback={code}>
-          <div className="openui-visual flex flex-col gap-3" data-testid="openui-visual">
-            <Renderer
-              response={source}
-              library={openuiLibrary}
-              isStreaming={false}
-              onParseResult={(result) => setEmpty(!result?.root)}
-            />
-          </div>
+          <BlockActionContext.Provider value={actions}>
+            <div className="openui-visual flex flex-col gap-3" data-testid="openui-visual">
+              <Renderer
+                response={source}
+                library={openuiLibrary}
+                isStreaming={false}
+                onAction={onAction}
+                onParseResult={(result) => setEmpty(!result?.root)}
+              />
+            </div>
+          </BlockActionContext.Provider>
         </RenderBoundary>
       </div>
       {view === 'visual' && empty ? code : null}

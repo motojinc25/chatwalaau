@@ -5,11 +5,12 @@
 // `pnpm openui:prompt` (scripts/openui-prompt.mjs) generates backend/src/app/openui/openui_prompt.md from it,
 // recording this file's SHA-256 on the first line. Change this file -> run `pnpm openui:prompt` -> commit both.
 //
-// Node runs this file directly (type stripping), so it imports only `zod`, uses no JSX, no path aliases and no
-// TypeScript-only runtime syntax (no enums, no namespaces).
+// Node runs this file directly (type stripping), so it imports only `zod` and `@openuidev/lang-core` (for the
+// action() prop type), uses no JSX, no path aliases and no TypeScript-only runtime syntax (no enums, no namespaces).
 //
 // Compatibility (UDR-0271 D3): answers are stored as text and rendered again later. NEVER remove or rename a
 // component, and NEVER remove, reorder or make required an argument. Append new arguments as optional.
+import { action } from '@openuidev/lang-core'
 import { z } from 'zod'
 
 export const OPENUI_LIBRARY_ID = 'chatwalaau'
@@ -80,6 +81,47 @@ export const TimelineProps = z.object({
   ),
 })
 
+// ---- Library v2: interaction (PRP-0292, UDR-0272 D1). A field's label is its key in the sent message. ----
+export const ButtonProps = z.object({
+  label: z.string(),
+  action: action().optional(),
+  variant: z.enum(['primary', 'secondary']).optional(),
+})
+export const FormProps = z.object({ name: z.string(), fields: z.array(z.any()), buttons: z.array(ButtonProps) })
+export const TextFieldProps = z.object({
+  label: z.string(),
+  placeholder: z.string().optional(),
+  required: z.boolean().optional(),
+  multiline: z.boolean().optional(),
+  defaultValue: z.string().optional(),
+})
+export const NumberFieldProps = z.object({
+  label: z.string(),
+  unit: z.string().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  required: z.boolean().optional(),
+  defaultValue: z.number().optional(),
+})
+export const SelectProps = z.object({
+  label: z.string(),
+  options: z.array(z.string()),
+  required: z.boolean().optional(),
+  defaultValue: z.string().optional(),
+})
+export const RadioGroupProps = SelectProps.extend({})
+export const CheckboxGroupProps = z.object({
+  label: z.string(),
+  options: z.array(z.string()),
+  defaultValues: z.array(z.string()).optional(),
+})
+export const CheckboxProps = z.object({ label: z.string(), defaultChecked: z.boolean().optional() })
+export const DateFieldProps = z.object({
+  label: z.string(),
+  required: z.boolean().optional(),
+  defaultValue: z.string().optional(),
+})
+
 /** Every component in prompt order: name -> [props, description]. Only ever append (UDR-0271 D3). */
 export const OPENUI_COMPONENTS = {
   Stack: [StackProps, 'Vertical (default) or horizontal layout; the root of every program.'],
@@ -100,6 +142,15 @@ export const OPENUI_COMPONENTS = {
   Progress: [ProgressProps, 'A progress bar: value out of max (default 100).'],
   KeyValue: [KeyValueProps, 'Label and value pairs, e.g. a specification sheet.'],
   Timeline: [TimelineProps, 'Steps or events in order.'],
+  Button: [ButtonProps, 'A button. A click sends its action message (or, without an action, its label) as the user.'],
+  Form: [FormProps, 'Input fields and the buttons that send them; a button sends its message with the filled values.'],
+  TextField: [TextFieldProps, 'Text input; multiline for longer text.'],
+  NumberField: [NumberFieldProps, 'Number input with an optional unit and range.'],
+  Select: [SelectProps, 'Dropdown: pick one of many options.'],
+  RadioGroup: [RadioGroupProps, 'Pick one of a few options.'],
+  CheckboxGroup: [CheckboxGroupProps, 'Pick any number of options.'],
+  Checkbox: [CheckboxProps, 'A single yes / no choice.'],
+  DateField: [DateFieldProps, 'A date (YYYY-MM-DD).'],
 } as const
 
 /** ChatWalaʻau's own preamble; the library inline-mode text is never used (UDR-0271 D4, RES-0017 F4). */
@@ -109,7 +160,9 @@ This chat can render visual blocks written in openui-lang. When a table, a chart
 
 Do NOT use openui-lang for short or conversational answers, for source code the user asked for, for plain explanations, or when the user asks for plain text or Markdown. Keep Mermaid diagrams in mermaid blocks.
 
-Every openui-lang block is a complete program on its own that starts with root = Stack(...); never send only changed statements. Use only the components listed below. The program cannot fetch data or run actions, so write the values into it. Write labels in the language of the conversation.`
+Every openui-lang block is a complete program on its own that starts with root = Stack(...); never send only changed statements. Use only the components listed below. The program cannot fetch data, so write the values into it. Write labels in the language of the conversation.
 
-/** Options for library.prompt(): our preamble, no inline mode, no tools (display only, UDR-0271 D7). */
+When you need the user to choose or to give details, you may add Buttons or a Form. A click sends the button's message (with the form's filled values) as the user's next message, so write the message as the user would say it, for example Button("Plan A", @ToAssistant("Let's go with plan A")). The context of @ToAssistant is shown to the user too, never hidden. Only the latest answer can be used. Never ask for passwords, keys or other secrets in a form.`
+
+/** Options for library.prompt(): our preamble, no inline mode, no tools (no Query / Mutation, UDR-0272 D6). */
 export const OPENUI_PROMPT_OPTIONS = { preamble: OPENUI_PREAMBLE, inlineMode: false, toolCalls: false }

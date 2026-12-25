@@ -14,6 +14,7 @@ import {
   GitBranch,
   GlobeLock,
   Languages,
+  LayoutDashboard,
   Loader2,
   Pencil,
   RefreshCw,
@@ -66,6 +67,7 @@ import { type Language, languageKey, textDirection } from '@/lib/translation'
 import { openUploadFullSize } from '@/lib/uploads'
 import { splitUserFences, tidyTextSegment } from '@/lib/userFences'
 import { cn } from '@/lib/utils'
+import { OpenUIInteractiveContext } from '@/openui/interaction'
 import type { ChatMessage } from '@/types/chat'
 
 // MCP App Views load the MCP Apps SDK only when a View is shown (CTR-0068 v2, PRP-0240).
@@ -152,6 +154,11 @@ interface ChatMessageItemProps {
   onSetContext?: (messageId: string, excluded: boolean) => void
   /** The context action is shown but cannot be used now (a reply streams, a save is retried, a discussion runs). */
   contextDisabled?: boolean
+  /**
+   * The buttons and forms of an OpenUI visual answer can be used (PRP-0292, UDR-0272 D3): set by ChatPanel only for
+   * the chat's last message when it is an assistant message and the chat is idle.
+   */
+  openuiInteractive?: boolean
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -446,6 +453,7 @@ function ChatMessageItemImpl({
   outOfContext = false,
   onSetContext,
   contextDisabled = false,
+  openuiInteractive = false,
 }: ChatMessageItemProps) {
   const isUser = message.role === 'user'
   const hasTextContent = message.content != null && message.content.trim().length > 0
@@ -765,6 +773,15 @@ function ChatMessageItemImpl({
                 Sent from the {message.mcpAppSource} app
               </div>
             )}
+            {/* A turn sent by a button or form of a visual answer (PRP-0292, UDR-0272 D2); not stored. */}
+            {message.visualAction && (
+              <div
+                className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground"
+                data-testid="visual-action-source">
+                <LayoutDashboard className="h-3 w-3" />
+                Sent from a visual answer
+              </div>
+            )}
             {/*
               Pre-commit send failure (CTR-0004 v2, PRP-0110 / UDR-0088 D3). The turn
               never reached the agent, so it is safe to re-send: nothing was persisted
@@ -860,26 +877,28 @@ function ChatMessageItemImpl({
                     ),
                   message.discussion?.status === 'interrupted' && 'opacity-60',
                 )}>
-                <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
-                  {translatedPage ? (
-                    <div
-                      key={translatedPage.key}
-                      dir={textDirection(translatedPage.lang)}
-                      lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
-                      data-testid="translated-answer">
-                      {shownText ? (
-                        <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
-                      ) : (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                      )}
-                    </div>
-                  ) : (
-                    <MarkdownRenderer
-                      content={message.structured ? toJsonCodeFence(message.content) : message.content}
-                      foldHeadings={foldHeadings}
-                    />
-                  )}
-                </HeadingFoldContext.Provider>
+                <OpenUIInteractiveContext.Provider value={openuiInteractive}>
+                  <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
+                    {translatedPage ? (
+                      <div
+                        key={translatedPage.key}
+                        dir={textDirection(translatedPage.lang)}
+                        lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
+                        data-testid="translated-answer">
+                        {shownText ? (
+                          <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
+                        ) : (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                        )}
+                      </div>
+                    ) : (
+                      <MarkdownRenderer
+                        content={message.structured ? toJsonCodeFence(message.content) : message.content}
+                        foldHeadings={foldHeadings}
+                      />
+                    )}
+                  </HeadingFoldContext.Provider>
+                </OpenUIInteractiveContext.Provider>
               </div>
             ) : (
               !isWaiting &&

@@ -663,6 +663,8 @@ export function useChat(options?: UseChatOptions) {
         workflowResume?: Record<string, unknown>
         /** Tool name of the MCP App View whose `ui/message` sent this turn (PRP-0240). */
         mcpAppSource?: string
+        /** Sent by an action in an OpenUI visual answer (PRP-0292): a marker on the user bubble, not stored. */
+        visualAction?: boolean
         /**
          * Retry without web search (PRP-0260, UDR-0241 D5): sends AG-UI `state.web_search: false`,
          * which withholds the hosted web search tool for this one run.
@@ -691,6 +693,7 @@ export function useChat(options?: UseChatOptions) {
         createdAt: new Date().toISOString(),
         ...(options?.images && options.images.length > 0 ? { images: options.images } : {}),
         ...(options?.mcpAppSource ? { mcpAppSource: options.mcpAppSource } : {}),
+        ...(options?.visualAction ? { visualAction: true } : {}),
         ...(options?.excludeFromContext ? { outOfContext: true } : {}),
       }
 
@@ -1532,6 +1535,8 @@ export function useChat(options?: UseChatOptions) {
         workflowResume?: Record<string, unknown>
         /** A View's `ui/message` (PRP-0240): the tool name shown on the user bubble. */
         mcpAppSource?: string
+        /** An action in an OpenUI visual answer (PRP-0292). */
+        visualAction?: boolean
         /** A side question (PRP-0283): kept in the chat, out of the context of later turns. */
         excludeFromContext?: boolean
       },
@@ -1548,6 +1553,7 @@ export function useChat(options?: UseChatOptions) {
         skipUserMessage: opts?.skipUserMessage,
         workflowResume: opts?.workflowResume,
         mcpAppSource: opts?.mcpAppSource,
+        ...(opts?.visualAction ? { visualAction: true } : {}),
         ...(opts?.excludeFromContext ? { excludeFromContext: true } : {}),
       })
       if (!committed) {

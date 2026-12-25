@@ -1,5 +1,5 @@
-// The ChatWalaʻau OpenUI component library v1: the React renderers for the specs in spec.ts
-// (CTR-0302, PRP-0291, UDR-0271 D3). Display only -- no actions, forms, bindings or tool calls (D7).
+// The ChatWalaʻau OpenUI component library: the React renderers for the specs in spec.ts (CTR-0302, PRP-0291,
+// UDR-0271 D3). v2 adds Button, Form and fields (controls.tsx, PRP-0292). No bindings or tool calls (UDR-0272 D6).
 //
 // Everything is drawn with the app's Tailwind tokens (light and dark) and recharts, which the app already ships.
 import './devtools-guard'
@@ -25,6 +25,17 @@ import {
 } from 'recharts'
 import type { z } from 'zod'
 import { cn } from '@/lib/utils'
+import {
+  ButtonView,
+  CheckboxGroupView,
+  CheckboxView,
+  DateFieldView,
+  FormView,
+  NumberFieldView,
+  RadioGroupView,
+  SelectView,
+  TextFieldView,
+} from './controls'
 import {
   type BadgeProps,
   type BarChartProps,
@@ -461,6 +472,16 @@ const RENDERERS: Record<keyof typeof OPENUI_COMPONENTS, ComponentRenderer<never>
   Progress: ProgressView,
   KeyValue: KeyValueView,
   Timeline: TimelineView,
+  // Library v2 (PRP-0292): interaction.
+  Button: ButtonView,
+  Form: FormView,
+  TextField: TextFieldView,
+  NumberField: NumberFieldView,
+  Select: SelectView,
+  RadioGroup: RadioGroupView,
+  CheckboxGroup: CheckboxGroupView,
+  Checkbox: CheckboxView,
+  DateField: DateFieldView,
 }
 
 /** The library in spec order; every spec has exactly one renderer (the Record type enforces it). */

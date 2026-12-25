@@ -304,6 +304,8 @@ export interface ChatMessage {
   /** Set on a USER turn sent by an MCP App View's `ui/message` (PRP-0240, UDR-0019 D13):
    *  the tool name shown on the bubble. Render-time only, never persisted. */
   mcpAppSource?: string
+  /** Sent by an action in a visual answer (PRP-0292, UDR-0272 D2). Shown as a marker; never stored. */
+  visualAction?: boolean
   /** Model that generated this assistant message (CTR-0071, PRP-0035) */
   model?: string
   /** Citation markup the backend removed from this turn (CTR-0218, PRP-0178, UDR-0160
