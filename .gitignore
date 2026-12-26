@@ -128,3 +128,6 @@ releases/*/
 
 # Agent Skills
 .skills/
+
+# Live check output
+.out

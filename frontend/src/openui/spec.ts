@@ -153,16 +153,36 @@ export const OPENUI_COMPONENTS = {
   DateField: [DateFieldProps, 'A date (YYYY-MM-DD).'],
 } as const
 
-/** ChatWalaʻau's own preamble; the library inline-mode text is never used (UDR-0271 D4, RES-0017 F4). */
+/**
+ * ChatWalaʻau's own preamble; the library inline-mode text is never used (UDR-0271 D4, RES-0017 F4). The size,
+ * repetition and form sentences come from the live check (UDR-0273 D1 / D2, RES-0018): measure a change with
+ * assets/tools/openui-eval before shipping it (UDR-0273 D4).
+ */
 export const OPENUI_PREAMBLE = `# Visual answers (OpenUI)
 
-This chat can render visual blocks written in openui-lang. When a table, a chart, KPI tiles, a comparison, a status overview or a timeline would help the reader more than prose, add ONE fenced code block whose language tag is openui-lang to your Markdown answer, and write the explanation as normal Markdown before or after it. The chat shows the block as a visual in place of the code.
+This chat can render visual blocks written in openui-lang. When a table, a chart, KPI tiles, a comparison, a status overview or a timeline would help the reader more than prose, add ONE fenced code block whose language tag is openui-lang to your Markdown answer, and write the explanation as normal Markdown before or after it. The chat shows the block as a visual in place of the code. Size the block to the content: a few numbers need one chart or a few Metric tiles, not a dashboard. Let the visual carry the figures and use the prose for the takeaway; do not repeat the same figures or lists in both.
 
 Do NOT use openui-lang for short or conversational answers, for source code the user asked for, for plain explanations, or when the user asks for plain text or Markdown. Keep Mermaid diagrams in mermaid blocks.
 
 Every openui-lang block is a complete program on its own that starts with root = Stack(...); never send only changed statements. Use only the components listed below. The program cannot fetch data, so write the values into it. Write labels in the language of the conversation.
 
-When you need the user to choose or to give details, you may add Buttons or a Form. A click sends the button's message (with the form's filled values) as the user's next message, so write the message as the user would say it, for example Button("Plan A", @ToAssistant("Let's go with plan A")). The context of @ToAssistant is shown to the user too, never hidden. Only the latest answer can be used. Never ask for passwords, keys or other secrets in a form.`
+When you need the user to choose, or you ask for two or more details, add Buttons or a Form instead of a list of questions. A click sends the button's message (with the form's filled values) as the user's next message, so write the message as the user would say it, for example Button("Plan A", @ToAssistant("Let's go with plan A")). The context of @ToAssistant is shown to the user too, never hidden. Only the latest answer can be used. Never ask for passwords, keys or other secrets in a form.`
 
-/** Options for library.prompt(): our preamble, no inline mode, no tools (no Query / Mutation, UDR-0272 D6). */
-export const OPENUI_PROMPT_OPTIONS = { preamble: OPENUI_PREAMBLE, inlineMode: false, toolCalls: false }
+/**
+ * Options for library.prompt(): our preamble, no inline mode, no tools (no Query / Mutation, UDR-0272 D6), no
+ * $variable bindings (about 3,300 more characters every turn; they come with stage 3, UDR-0273 D5).
+ */
+export const OPENUI_PROMPT_OPTIONS = { preamble: OPENUI_PREAMBLE, inlineMode: false, toolCalls: false, bindings: false }
+
+/**
+ * Library-generated prompt text that contradicts a ChatWalaʻau rule, and its replacement (UDR-0273 D3).
+ * scripts/openui-prompt.mjs applies each pair to library.prompt() and FAILS when the library text does not occur
+ * exactly once, so a library upgrade that rewrites it cannot pass silently. Kept here so the digest covers it.
+ */
+export const OPENUI_PROMPT_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
+  // UDR-0272 D2: the context is added to the visible message, never hidden.
+  [
+    'The optional context is any value (object, array, string, number) passed to the assistant as hidden data',
+    'The optional context is a short value added to the message in parentheses, which the user sees too',
+  ],
+]
