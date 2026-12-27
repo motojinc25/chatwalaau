@@ -4,9 +4,13 @@
 // required fields and number ranges first (D4), hands the filled values to the block (BlockActionContext), then runs
 // its action through OpenUI's triggerAction, whose continue_conversation event OpenUIBlock turns into one user turn
 // (D2). Every control is disabled unless this is the chat's latest, idle answer (D3).
+//
+// Library v3 (CTR-0302 v4, PRP-0294, UDR-0274 D6): a field whose last argument binds a $variable reads and writes it
+// through useStateField, so a Query that uses the $variable re-runs when the field changes; it still reports its
+// value to its Form.
 import './devtools-guard'
 
-import { type ComponentRenderer, useTriggerAction } from '@openuidev/react-lang'
+import { type ComponentRenderer, useStateField, useTriggerAction } from '@openuidev/react-lang'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { z } from 'zod'
 import { cn } from '@/lib/utils'
@@ -80,10 +84,22 @@ function formatValue(meta: FieldMeta, value: unknown): string {
   }
 }
 
-/** A field's value and its setter, from the enclosing Form or (outside a Form) local state. */
-function useField(meta: FieldMeta): [unknown, (v: unknown) => void, string | undefined] {
+/**
+ * A field's value and its setter: the bound $variable when `binding` is one (library v3), otherwise the enclosing
+ * Form or (outside a Form) local state.
+ */
+function useField(meta: FieldMeta, binding?: unknown): [unknown, (v: unknown) => void, string | undefined] {
   const form = useContext(FormContext)
   const [local, setLocal] = useState<unknown>(meta.initial)
+  const bound = useStateField(meta.label, binding)
+  const boundValue = bound.isReactive ? bound.value : undefined
+  const formSetValue = form?.setValue
+  // A bound field in a Form: the Form sends the $variable's current value.
+  useEffect(() => {
+    if (bound.isReactive && formSetValue && boundValue !== undefined && boundValue !== null) {
+      formSetValue(meta.label, boundValue)
+    }
+  }, [bound.isReactive, boundValue, formSetValue, meta.label])
   // Register once per label; the latest meta (required / range) wins.
   const metaRef = useRef(meta)
   metaRef.current = meta
@@ -91,6 +107,14 @@ function useField(meta: FieldMeta): [unknown, (v: unknown) => void, string | und
   useEffect(() => {
     register?.(metaRef.current)
   }, [register])
+  if (bound.isReactive) {
+    const setBound = (v: unknown) => {
+      bound.setValue(v)
+      formSetValue?.(meta.label, v)
+    }
+    const shown = boundValue === undefined || boundValue === null ? meta.initial : boundValue
+    return [shown, setBound, form?.error(meta.label)]
+  }
   if (!form) return [local, setLocal, undefined]
   const current = form.value(meta.label)
   return [current === undefined ? meta.initial : current, (v) => form.setValue(meta.label, v), form.error(meta.label)]
@@ -234,12 +258,15 @@ export const ButtonView: R<typeof ButtonProps> = ({ props }) => {
 export const TextFieldView: R<typeof TextFieldProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
-  const [value, setValue, error] = useField({
-    label,
-    kind: 'text',
-    required: props.required,
-    initial: props.defaultValue ?? '',
-  })
+  const [value, setValue, error] = useField(
+    {
+      label,
+      kind: 'text',
+      required: props.required,
+      initial: props.defaultValue ?? '',
+    },
+    props.value,
+  )
   const common = {
     'aria-label': label,
     disabled: !enabled,
@@ -261,15 +288,18 @@ export const TextFieldView: R<typeof TextFieldProps> = ({ props }) => {
 export const NumberFieldView: R<typeof NumberFieldProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
-  const [value, setValue, error] = useField({
-    label,
-    kind: 'number',
-    required: props.required,
-    min: props.min,
-    max: props.max,
-    unit: props.unit,
-    initial: props.defaultValue ?? '',
-  })
+  const [value, setValue, error] = useField(
+    {
+      label,
+      kind: 'number',
+      required: props.required,
+      min: props.min,
+      max: props.max,
+      unit: props.unit,
+      initial: props.defaultValue ?? '',
+    },
+    props.value,
+  )
   return (
     <FieldFrame label={label} required={props.required} error={error}>
       <div className="flex items-center gap-2">
@@ -293,12 +323,15 @@ export const SelectView: R<typeof SelectProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
   const options = Array.isArray(props.options) ? props.options.map(String) : []
-  const [value, setValue, error] = useField({
-    label,
-    kind: 'choice',
-    required: props.required,
-    initial: props.defaultValue ?? '',
-  })
+  const [value, setValue, error] = useField(
+    {
+      label,
+      kind: 'choice',
+      required: props.required,
+      initial: props.defaultValue ?? '',
+    },
+    props.value,
+  )
   return (
     <FieldFrame label={label} required={props.required} error={error}>
       <select
@@ -322,12 +355,15 @@ export const RadioGroupView: R<typeof RadioGroupProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
   const options = Array.isArray(props.options) ? props.options.map(String) : []
-  const [value, setValue, error] = useField({
-    label,
-    kind: 'choice',
-    required: props.required,
-    initial: props.defaultValue ?? '',
-  })
+  const [value, setValue, error] = useField(
+    {
+      label,
+      kind: 'choice',
+      required: props.required,
+      initial: props.defaultValue ?? '',
+    },
+    props.value,
+  )
   return (
     <FieldFrame label={label} required={props.required} error={error}>
       <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-x-4 gap-y-1">
@@ -373,7 +409,7 @@ export const CheckboxGroupView: R<typeof CheckboxGroupProps> = ({ props }) => {
 export const CheckboxView: R<typeof CheckboxProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
-  const [value, setValue] = useField({ label, kind: 'check', initial: props.defaultChecked === true })
+  const [value, setValue] = useField({ label, kind: 'check', initial: props.defaultChecked === true }, props.value)
   return (
     <label className="inline-flex items-center gap-1.5 text-sm">
       <input
@@ -390,12 +426,15 @@ export const CheckboxView: R<typeof CheckboxProps> = ({ props }) => {
 export const DateFieldView: R<typeof DateFieldProps> = ({ props }) => {
   const enabled = useOpenUIInteractive()
   const label = String(props.label ?? '')
-  const [value, setValue, error] = useField({
-    label,
-    kind: 'date',
-    required: props.required,
-    initial: props.defaultValue ?? '',
-  })
+  const [value, setValue, error] = useField(
+    {
+      label,
+      kind: 'date',
+      required: props.required,
+      initial: props.defaultValue ?? '',
+    },
+    props.value,
+  )
   return (
     <FieldFrame label={label} required={props.required} error={error}>
       <input

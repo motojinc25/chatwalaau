@@ -967,7 +967,8 @@ export function ChatPanel({
     [threadId, composerBusy, discussionWaiting, sendMessage, scrollToBottom],
   )
   // OpenUI visual answers (CTR-0302 v2, PRP-0292, UDR-0272 D2 / D3): a button or form in the latest answer sends one
-  // user turn, refused while the chat is busy -- the MCP App ui/message pattern above.
+  // user turn, refused while the chat is busy -- the MCP App ui/message pattern above. Stage 3 (CTR-0303, PRP-0294):
+  // a Query in the latest answer runs one read-only tool of this chat's agent through the server.
   const openuiHost = useMemo<OpenUIHost>(
     () => ({
       send: (text: string) => {
@@ -976,8 +977,23 @@ export function ChatPanel({
         scrollToBottom()
         return true
       },
+      query: async (tool: string, args: Record<string, unknown>) => {
+        const res = await fetch('/api/openui/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            thread_id: threadId,
+            harness_id: selectedHarnessId || null,
+            tool,
+            arguments: args,
+          }),
+        })
+        const body = (await res.json().catch(() => null)) as { data?: unknown; detail?: { message?: string } } | null
+        if (!res.ok) throw new Error(body?.detail?.message ?? `HTTP ${res.status}`)
+        return body?.data ?? null
+      },
     }),
-    [composerBusy, discussionWaiting, saveRetry, sendMessage, scrollToBottom],
+    [composerBusy, discussionWaiting, saveRetry, sendMessage, scrollToBottom, threadId, selectedHarnessId],
   )
   const composerStop = discussionPhaseRunning ? () => void discussion.pause() : stopGeneration
   const composerPlaceholder = discussionWaiting ? 'Add your input to the discussion...' : undefined

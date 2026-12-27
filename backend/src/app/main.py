@@ -105,6 +105,7 @@ from app.image_gen.router import router as image_edit_router
 from app.mcp.lifecycle import activate_mcp, prepare_mcp, shutdown_mcp
 from app.mcp_apps.router import router as mcp_apps_router
 from app.openai_api.router import register_openai_api
+from app.openui.router import register_openui
 from app.paint.router import router as paint_router
 from app.prompt_templates.router import router as templates_router
 from app.session.router import router as session_router
@@ -703,6 +704,8 @@ register_computer_use(app)
 from app.mcp.router import register_mcp_management
 
 register_mcp_management(app, agent_registry=agent_registry)
+# OpenUI Query (CTR-0303, PRP-0294): a visual answer reads its chat agent's read-only tools.
+register_openui(app, agent_registry=agent_registry)
 
 # WeDX MCP Bridge hub (CTR-0290, CTR-0291, PRP-0269, UDR-0250) -- discovery, pairing and
 # the bridge socket. Answers 404 / closes 1008 unless MCP_BRIDGE_ENABLED=true. Registered

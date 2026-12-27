@@ -510,8 +510,11 @@ def build_harness_runtime(
     # `openUI: {enabled: true}`. The App Setting openui_enabled governs the Prompt lane, not harness agents.
     if spec.openui_enabled:
         from app.openui import openui_guidance
+        from app.openui.query import query_tools as openui_query_tools
 
-        openui_guide = openui_guidance()
+        # PRP-0294 (UDR-0274 D2, D3): the agent's read-only tools become Query tools of its visuals. Harness agents
+        # are Admin-only (no role limit), so no role is passed.
+        openui_guide = openui_guidance(openui_query_tools(tools))
         if openui_guide:
             agent_instructions = f"{agent_instructions}\n\n{openui_guide}".strip()
 

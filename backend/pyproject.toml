@@ -1,6 +1,6 @@
 [project]
 name = "chatwalaau"
-version = "0.249.0"
+version = "0.250.0"
 description = "ChatWalaʻau -- The localhost AI Agent. Named in Hawaiian, built in Hawaiʻi."
 readme = "README.md"
 license = "Apache-2.0"
@@ -369,7 +369,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-app = ["_frontend_dist/**/*", "_frontend_dist/*", "templates/.env.template", "openui/openui_prompt.md"]
+app = ["_frontend_dist/**/*", "_frontend_dist/*", "templates/.env.template", "openui/openui_prompt.md", "openui/openui_prompt_query.md"]
 
 [dependency-groups]
 dev = [

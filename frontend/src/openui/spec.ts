@@ -10,7 +10,7 @@
 //
 // Compatibility (UDR-0271 D3): answers are stored as text and rendered again later. NEVER remove or rename a
 // component, and NEVER remove, reorder or make required an argument. Append new arguments as optional.
-import { action } from '@openuidev/lang-core'
+import { action, markReactive } from '@openuidev/lang-core'
 import { z } from 'zod'
 
 export const OPENUI_LIBRARY_ID = 'chatwalaau'
@@ -82,6 +82,15 @@ export const TimelineProps = z.object({
 })
 
 // ---- Library v2: interaction (PRP-0292, UDR-0272 D1). A field's label is its key in the sent message. ----
+// Library v3 (PRP-0294, UDR-0274 D6) appends `value`, a $variable binding, as the LAST optional argument of the
+// fields in OPENUI_BINDABLE. The base prompt leaves it out (scripts/openui-prompt.mjs), so its text is unchanged.
+
+/** A prop that accepts a `$variable` (shown as `$binding<type>` in the prompt; read with useStateField). */
+const bound = <T extends z.ZodType>(schema: T): T => {
+  markReactive(schema)
+  return schema
+}
+
 export const ButtonProps = z.object({
   label: z.string(),
   action: action().optional(),
@@ -94,6 +103,7 @@ export const TextFieldProps = z.object({
   required: z.boolean().optional(),
   multiline: z.boolean().optional(),
   defaultValue: z.string().optional(),
+  value: bound(z.string().optional()),
 })
 export const NumberFieldProps = z.object({
   label: z.string(),
@@ -102,12 +112,14 @@ export const NumberFieldProps = z.object({
   max: z.number().optional(),
   required: z.boolean().optional(),
   defaultValue: z.number().optional(),
+  value: bound(z.number().optional()),
 })
 export const SelectProps = z.object({
   label: z.string(),
   options: z.array(z.string()),
   required: z.boolean().optional(),
   defaultValue: z.string().optional(),
+  value: bound(z.string().optional()),
 })
 export const RadioGroupProps = SelectProps.extend({})
 export const CheckboxGroupProps = z.object({
@@ -115,11 +127,16 @@ export const CheckboxGroupProps = z.object({
   options: z.array(z.string()),
   defaultValues: z.array(z.string()).optional(),
 })
-export const CheckboxProps = z.object({ label: z.string(), defaultChecked: z.boolean().optional() })
+export const CheckboxProps = z.object({
+  label: z.string(),
+  defaultChecked: z.boolean().optional(),
+  value: bound(z.boolean().optional()),
+})
 export const DateFieldProps = z.object({
   label: z.string(),
   required: z.boolean().optional(),
   defaultValue: z.string().optional(),
+  value: bound(z.string().optional()),
 })
 
 /** Every component in prompt order: name -> [props, description]. Only ever append (UDR-0271 D3). */
@@ -153,6 +170,9 @@ export const OPENUI_COMPONENTS = {
   DateField: [DateFieldProps, 'A date (YYYY-MM-DD).'],
 } as const
 
+/** The fields whose last argument `value` binds a $variable (library v3, UDR-0274 D6); left out of the base prompt. */
+export const OPENUI_BINDABLE = ['TextField', 'NumberField', 'Select', 'RadioGroup', 'Checkbox', 'DateField'] as const
+
 /**
  * ChatWalaʻau's own preamble; the library inline-mode text is never used (UDR-0271 D4, RES-0017 F4). The size,
  * repetition and form sentences come from the live check (UDR-0273 D1 / D2, RES-0018): measure a change with
@@ -184,5 +204,43 @@ export const OPENUI_PROMPT_REPLACEMENTS: ReadonlyArray<readonly [string, string]
   [
     'The optional context is any value (object, array, string, number) passed to the assistant as hidden data',
     'The optional context is a short value added to the message in parentheses, which the user sees too',
+  ],
+]
+
+// ---- Stage 3: Query and $variables (PRP-0294, UDR-0274). ----
+
+/**
+ * Options of the QUERY prompt artifact (openui_prompt_query.md): $variables, expressions and built-in functions on,
+ * library tool calls OFF -- `toolCalls: true` would always teach Mutation (UDR-0274 D1, D7). Query is taught by
+ * OPENUI_QUERY_GUIDE instead, and the server appends the run's "Tools for Query" list.
+ */
+export const OPENUI_QUERY_PROMPT_OPTIONS = { ...OPENUI_PROMPT_OPTIONS, bindings: true }
+
+/** ChatWalaʻau's Query section, appended to the query artifact (read only: no Mutation, no @Run; UDR-0274 D1, D5). */
+export const OPENUI_QUERY_GUIDE = `## Query (live data, read only)
+
+A visual in your latest answer can read live data from a tool listed under "Tools for Query":
+
+\`\`\`
+$city = "Tokyo"
+cityField = Select("City", ["Tokyo", "Osaka"], false, null, $city)
+now = Query("tool_name", {city: $city}, {temperature: 7.5, description: "Clear"})
+tile = Metric("Temperature", now.temperature, "°C", now.description)
+\`\`\`
+
+- First argument: the tool name. Second: its arguments; they may use $variables. Third: the defaults.
+- The defaults are shown until the tool answers, and they are ALL that older answers and shared links ever show. Call the tool yourself first, then put the real values you got into the defaults (a few rows of a list are enough), and use the same data shape the tool returns.
+- Read results with dot access: now.temperature; on a list, rows.title gives the title of every row. Use @Each, @Filter, @Count and the other built-ins to build tables and figures from them.
+- Bind a field to a $variable with its last argument (Select, RadioGroup, TextField, NumberField, DateField, Checkbox). Changing the field re-runs every Query that uses the $variable.
+- When the user wants data from a listed tool to stay current ("latest", "live", "up to date"), show it with Query, even as a table: write the values you read as the defaults instead of fixed values.
+- A fourth argument refreshes every N seconds: use it only when the user asks for live updates, and never below 60.
+- Query only reads. There are no write operations: never use Mutation or @Run.
+- Use only the tools listed under "Tools for Query", with their argument names. If none fits, write the values into the program as usual.`
+
+/** Query-artifact-only replacements of preamble text that would contradict Query (UDR-0274 D7). */
+export const OPENUI_QUERY_PROMPT_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
+  [
+    'The program cannot fetch data, so write the values into it.',
+    'The program fetches live data only with Query (see "Query" below); otherwise write the values into it.',
   ],
 ]

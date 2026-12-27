@@ -63,6 +63,9 @@ class UiResourceData:
 _ui_tools: dict[str, UiToolMetadata] = {}  # tool_name -> metadata
 _resource_cache: dict[tuple[str, str], UiResourceData] = {}  # (server, resource_uri) -> data
 _tool_visibility: dict[tuple[str, str], list[str]] = {}  # (server, MCP tool name) -> visibility
+# MCP tools whose tools/list entry declares ``annotations.readOnlyHint: true`` -- the ONLY MCP tools a visual answer
+# may Query (PRP-0294, UDR-0274 D2) -- keyed by (server, exposed name), with the original MCP name to call.
+_read_only_tools: dict[tuple[str, str], str] = {}
 
 
 def get_ui_tool_metadata(tool_name: str) -> UiToolMetadata | None:
@@ -162,6 +165,7 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
     _ui_tools.clear()
     _resource_cache.clear()
     _tool_visibility.clear()
+    _read_only_tools.clear()
 
     for i, tool in enumerate(mcp_tools):
         server_name = server_configs[i]["name"] if i < len(server_configs) else f"server_{i}"
@@ -178,6 +182,8 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
         for td in definitions:
             name = getattr(td, "name", "")
             meta = connection.meta(td)
+            if name and _read_only_hint(td):
+                _read_only_tools[(server_name, _exposed_name(name))] = name
             if name and meta:
                 register_ui_tool(server_name, name, meta)
 
@@ -189,6 +195,22 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
     if hidden:
         logger.info("MCP Apps: app-only tool(s) withheld from the model: %s", ", ".join(hidden))
     _withhold_app_only(mcp_tools)
+
+
+def _read_only_hint(definition: Any) -> bool:
+    """True when a tool definition declares ``annotations.readOnlyHint: true`` (MCP spec tool annotations)."""
+    annotations = getattr(definition, "annotations", None)
+    if annotations is None:
+        return False
+    hint = (
+        annotations.get("readOnlyHint") if isinstance(annotations, dict) else getattr(annotations, "readOnlyHint", None)
+    )
+    return hint is True
+
+
+def read_only_mcp_tool(server_name: str, exposed_name: str) -> str | None:
+    """The original MCP name of a tool that declared itself read-only, or None (PRP-0294, UDR-0274 D2)."""
+    return _read_only_tools.get((server_name, exposed_name))
 
 
 def _withhold_app_only(mcp_tools: list) -> None:

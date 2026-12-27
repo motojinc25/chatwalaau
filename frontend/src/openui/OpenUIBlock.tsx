@@ -2,8 +2,10 @@
 //
 // Loaded lazily by MarkdownRenderer. The program is parsed with the ChatWalaʻau library: invalid statements are
 // dropped and the rest renders, so a block grows statement by statement while the answer streams. With no root
-// (yet), or when a renderer throws, the block shows as a normal code block. No toolProvider: no Query / Mutation
-// (UDR-0272 D6); button actions become user turns through the chat's host (PRP-0292, UDR-0272 D2 / D3).
+// (yet), or when a renderer throws, the block shows as a normal code block. Button actions become user turns through
+// the chat's host (PRP-0292, UDR-0272 D2 / D3). Stage 3 (PRP-0294, UDR-0274 D5): a toolProvider exists ONLY while this
+// is the latest idle answer, so a Query runs there and nowhere else -- older answers, shared links, previews and a
+// streaming answer show the Query defaults. The same tool and arguments are fetched at most once a minute.
 import './devtools-guard'
 
 import { Renderer } from '@openuidev/react-lang'
@@ -45,6 +47,16 @@ class RenderBoundary extends Component<BoundaryProps, { failed: boolean }> {
   }
 }
 
+/** The shortest time between two fetches of the same tool and arguments by one visual (UDR-0274 D5). */
+export const QUERY_FLOOR_MS = 60_000
+
+/** An MCP-style tool result for OpenUI's extractToolResult: the data, or an error with the server's message. */
+type ToolResult = { structuredContent?: unknown; content: { type: 'text'; text: string }[]; isError?: boolean }
+
+function asToolResult(data: unknown): ToolResult {
+  return data === null || data === undefined ? { content: [] } : { structuredContent: data, content: [] }
+}
+
 /** True when the program names a root statement, i.e. the Renderer has something to draw. */
 function hasRoot(source: string): boolean {
   return /^\s*root\s*=/m.test(source)
@@ -62,6 +74,31 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   const host = useContext(OpenUIHostContext)
   const interactive = useOpenUIInteractive()
   const staged = useRef<{ formName: string | undefined; entries: FormEntry[] } | null>(null)
+
+  // Stage 3: Queries run through the chat's host, only while interactive (UDR-0274 D5).
+  const fetched = useRef(new Map<string, { at: number; data: unknown }>())
+  const [queryFailed, setQueryFailed] = useState(false)
+  const query = host?.query
+  const toolProvider = useMemo(() => {
+    if (!interactive || !query) return null
+    return {
+      callTool: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
+        const key = `${name}\u0000${JSON.stringify(args ?? {})}`
+        const last = fetched.current.get(key)
+        if (last && Date.now() - last.at < QUERY_FLOOR_MS) return asToolResult(last.data)
+        try {
+          const data = await query(name, args ?? {})
+          fetched.current.set(key, { at: Date.now(), data })
+          setQueryFailed(false)
+          return asToolResult(data)
+        } catch (error) {
+          setQueryFailed(true)
+          const text = error instanceof Error ? error.message : String(error)
+          return { isError: true, content: [{ type: 'text' as const, text }] } satisfies ToolResult
+        }
+      },
+    }
+  }, [interactive, query])
   const actions = useMemo<BlockActions>(
     () => ({
       stage: (formName, entries) => {
@@ -102,12 +139,18 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
                 library={openuiLibrary}
                 isStreaming={false}
                 onAction={onAction}
+                toolProvider={toolProvider}
                 onParseResult={(result) => setEmpty(!result?.root)}
               />
             </div>
           </BlockActionContext.Provider>
         </RenderBoundary>
       </div>
+      {view === 'visual' && !empty && interactive && queryFailed ? (
+        <p className="mt-1 text-muted-foreground text-xs" data-testid="openui-query-error">
+          Live data could not be loaded
+        </p>
+      ) : null}
       {view === 'visual' && empty ? code : null}
       <div className={view === 'code' ? '' : 'hidden'}>{code}</div>
       <div className="mt-1 flex items-center justify-end gap-1">

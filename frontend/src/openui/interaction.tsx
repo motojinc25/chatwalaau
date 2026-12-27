@@ -1,7 +1,8 @@
 // OpenUI interaction, stage 2 (CTR-0302 v2, PRP-0292, UDR-0272).
 //
 // - OpenUIHostContext: the chat that renders the answer (ChatPanel) sends a visual answer's action as a user turn,
-//   the MCP App ui/message pattern (McpAppHost). Absent on shared links and in previews: nothing can be sent there.
+//   the MCP App ui/message pattern (McpAppHost), and runs its Queries (stage 3, PRP-0294). Absent on shared links
+//   and in previews: nothing can be sent or fetched there.
 // - OpenUIInteractiveContext: ChatMessageItem sets it to true only for the chat's last message when it is an
 //   assistant message and the chat is idle (D3). Every control is disabled otherwise.
 // - BlockActionContext: per OpenUIBlock, a Form hands its checked values to the block's onAction (labels are the
@@ -12,6 +13,11 @@ import { createContext, useContext } from 'react'
 export interface OpenUIHost {
   /** Send the text as a user turn; false when refused (the chat is busy). */
   send: (text: string) => boolean
+  /**
+   * Run a visual's Query through the server (CTR-0303, PRP-0294, UDR-0274 D4): the tool's JSON data, or a thrown
+   * Error with the server's message. Absent where no chat can be asked (shared links, previews).
+   */
+  query?: (tool: string, args: Record<string, unknown>) => Promise<unknown>
 }
 
 export const OpenUIHostContext = createContext<OpenUIHost | null>(null)

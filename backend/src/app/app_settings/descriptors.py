@@ -409,9 +409,10 @@ DESCRIPTORS: tuple[SettingDescriptor, ...] = (
         "bool",
         SCOPE_RUNTIME,
         help=(
-            "Let chats answer with visuals -- tables, KPI tiles, charts, tabs -- written as an openui-lang block "
-            "(about 1,200 more prompt tokens a turn). Off: new answers are plain Markdown; stored visuals still "
-            "show. Harness agents use openUI.enabled in their YAML (PRP-0291)."
+            "Let chats answer with visuals -- tables, KPI tiles, charts, buttons and forms -- written as an "
+            "openui-lang block; in the latest answer a visual can read live data from the chat's read-only tools "
+            "(about 2,000 to 6,000 more prompt tokens a turn, mostly cached). Off: new answers are plain Markdown; "
+            "stored visuals still show. Harness agents use openUI.enabled in their YAML (PRP-0291, PRP-0294)."
         ),
     ),
     SettingDescriptor(

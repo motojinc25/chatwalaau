@@ -607,7 +607,7 @@ export function HarnessAgentEditor({ open, onOpenChange, editId, onSaved }: Prop
                   label="Visual answers (OpenUI)"
                   checked={!!doc.openUI?.enabled}
                   onChange={(on) => patch({ openUI: { enabled: on } })}
-                  note="Lets the agent answer with tables, KPI tiles, charts and tabs drawn in the chat (about 1,200 more prompt tokens a turn). The App Settings switch does not apply to harness agents."
+                  note="Lets the agent answer with tables, KPI tiles, charts, buttons and forms drawn in the chat, and read live data from its read-only tools (about 2,000 to 6,000 more prompt tokens a turn, mostly cached). The App Settings switch does not apply to harness agents."
                 />
                 <SwitchField
                   label="Context compaction"

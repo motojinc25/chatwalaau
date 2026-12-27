@@ -30,6 +30,8 @@ EVENTS = frozenset(
         # Chat sharing (PRP-0288, CTR-0300): never the link token or the access key.
         "share_created",
         "share_revoked",
+        # A visual answer's Query (PRP-0294, CTR-0303): the tool and the outcome, never the arguments or result.
+        "openui_query",
     }
 )
 

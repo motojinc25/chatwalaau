@@ -84,6 +84,8 @@ RULES: tuple[Rule, ...] = (
     Rule("POST", "/api/transcribe", USER, exact=True),
     Rule("POST", "/api/tts", USER, exact=True),
     Rule("*", "/api/mcp-apps", USER),
+    # A visual answer's Query (CTR-0303): read-only tools of the chat's own agent, checked per call.
+    Rule("POST", "/api/openui/query", USER, exact=True),
     Rule("GET", "/api/model", USER, exact=True),
     Rule("GET", "/api/commands", USER, exact=True),
     Rule("GET", "/api/templates", USER),

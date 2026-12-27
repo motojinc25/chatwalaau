@@ -90,6 +90,8 @@ from app.core import provider_errors
 from app.core.config import settings
 from app.image_gen.tools import current_thread_id as _image_gen_thread_id
 from app.openui import openui_guidance
+from app.openui.query import agent_tools as openui_agent_tools
+from app.openui.query import query_tools as openui_query_tools
 from app.providers.structured import soft_validate
 
 logger = logging.getLogger(__name__)
@@ -1711,7 +1713,9 @@ async def _stream_with_reasoning(
         # Chat run (Identity only, UDR-0052 D6). run_instructions() is untouched, so the lanes that share it
         # (/v1/responses, Teams, Live) never see it.
         if not harness_run and not temporary and settings.openui_enabled:
-            openui_guide = openui_guidance()
+            # PRP-0294 (UDR-0274 D2, D3): the Query variant and its tool list when this agent has Query tools
+            # for this person; the base guide otherwise.
+            openui_guide = openui_guidance(openui_query_tools(openui_agent_tools(agent), role=role))
             if openui_guide:
                 extra_instructions = f"{extra_instructions}\n\n{openui_guide}" if extra_instructions else openui_guide
         if extra_instructions:
