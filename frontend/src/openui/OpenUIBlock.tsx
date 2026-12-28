@@ -19,6 +19,7 @@ import {
   composeActionMessage,
   type FormEntry,
   OpenUIHostContext,
+  OpenUIStreamingContext,
   openSafeUrl,
   useOpenUIInteractive,
 } from './interaction'
@@ -73,6 +74,8 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   // host, and only while this is the latest idle answer; open_url opens http(s) only; every other step is ignored.
   const host = useContext(OpenUIHostContext)
   const interactive = useOpenUIInteractive()
+  // PRP-0295 (UDR-0275 D1): while the answer streams, the program is partial -- the library defers its errors.
+  const streaming = useContext(OpenUIStreamingContext)
   const staged = useRef<{ formName: string | undefined; entries: FormEntry[] } | null>(null)
 
   // Stage 3: Queries run through the chat's host, only while interactive (UDR-0274 D5).
@@ -83,6 +86,15 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
     if (!interactive || !query) return null
     return {
       callTool: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
+        // PRP-0295 (UDR-0275 D3): an empty argument means an upstream Query failed or has no such field; asking the
+        // server would only fail. The call is left pending (never settled), so the library keeps showing the previous
+        // data or the defaults and logs nothing; when the arguments change, the next call replaces it. The visual
+        // shows the error line.
+        const empty = Object.values(args ?? {}).some((v) => v === null || v === undefined)
+        if (empty) {
+          setQueryFailed(true)
+          return new Promise<ToolResult>(() => {})
+        }
         const key = `${name}\u0000${JSON.stringify(args ?? {})}`
         const last = fetched.current.get(key)
         if (last && Date.now() - last.at < QUERY_FLOOR_MS) return asToolResult(last.data)
@@ -137,7 +149,7 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
               <Renderer
                 response={source}
                 library={openuiLibrary}
-                isStreaming={false}
+                isStreaming={streaming}
                 onAction={onAction}
                 toolProvider={toolProvider}
                 onParseResult={(result) => setEmpty(!result?.root)}

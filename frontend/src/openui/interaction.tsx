@@ -22,6 +22,11 @@ export interface OpenUIHost {
 
 export const OpenUIHostContext = createContext<OpenUIHost | null>(null)
 export const OpenUIInteractiveContext = createContext(false)
+/**
+ * True while this message is the answer being streamed (PRP-0295, UDR-0275 D1): OpenUIBlock passes it to the Renderer
+ * as isStreaming, so a cut statement is not reported as an error and Queries wait for the whole program.
+ */
+export const OpenUIStreamingContext = createContext(false)
 
 /** True when this visual's controls may be used: a host exists and the message is the latest, idle answer. */
 export function useOpenUIInteractive(): boolean {

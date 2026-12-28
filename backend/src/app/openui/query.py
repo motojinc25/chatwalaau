@@ -168,6 +168,23 @@ class QueryToolError(Exception):
     """The tool raised or reported an error."""
 
 
+class QueryArgumentError(Exception):
+    """The arguments do not fit the tool: a required one is missing or null, or validation failed (PRP-0295)."""
+
+
+def first_line(text: str, limit: int = 300, *, lines: int = 1) -> str:
+    """The first ``lines`` non-empty lines of a message on one line, cut at ``limit`` characters (UDR-0275 D4)."""
+    parts = [part.strip() for part in str(text).splitlines() if part.strip()][:lines]
+    line = " ".join(parts)
+    return line if len(line) <= limit else line[: limit - 3].rstrip() + "..."
+
+
+def missing_required(tool: QueryTool, arguments: dict[str, Any]) -> list[str]:
+    """Required arguments of the tool's schema that are absent or null (UDR-0275 D4)."""
+    required = tool.parameters.get("required") if isinstance(tool.parameters, dict) else None
+    return [name for name in (required or []) if arguments.get(name) is None]
+
+
 def _from_text(text: str) -> Any:
     try:
         return json.loads(text)
@@ -197,6 +214,9 @@ async def call_query_tool(tool: QueryTool, arguments: dict[str, Any]) -> Any:
     if tool.kind == "mcp":
         from app.mcp import connection
 
+        missing = missing_required(tool, arguments)
+        if missing:
+            raise QueryArgumentError(", ".join(missing) + (" are required" if len(missing) > 1 else " is required"))
         result = await connection.call_tool(tool.target, tool.mcp_name, arguments)
         if connection.is_error(result):
             texts = [getattr(c, "text", "") for c in getattr(result, "content", None) or []]
@@ -206,9 +226,15 @@ async def call_query_tool(tool: QueryTool, arguments: dict[str, Any]) -> Any:
             return structured
         texts = [getattr(c, "text", None) for c in getattr(result, "content", None) or []]
         return _from_text("".join(t for t in texts if isinstance(t, str)))
+    missing = missing_required(tool, arguments)
+    if missing:
+        raise QueryArgumentError(", ".join(missing) + (" are required" if len(missing) > 1 else " is required"))
     try:
         result = await tool.target.invoke(arguments=arguments)
     except Exception as exc:
+        if type(exc).__name__ == "_FunctionArgumentValidationError" or "Invalid arguments" in str(exc):
+            # "Invalid arguments ...: N validation errors" + the first field and its problem.
+            raise QueryArgumentError(first_line(str(exc), lines=3)) from exc
         raise QueryToolError(str(exc) or type(exc).__name__) from exc
     return _plain(result)
 
@@ -218,11 +244,14 @@ __all__ = [
     "BUILTIN_QUERY_TOOLS",
     "MAX_DESCRIPTION",
     "MAX_LISTED_TOOLS",
+    "QueryArgumentError",
     "QueryTool",
     "QueryToolError",
     "agent_tools",
     "call_query_tool",
+    "first_line",
     "is_builtin_query_tool",
+    "missing_required",
     "query_tools",
     "render_query_tools",
 ]

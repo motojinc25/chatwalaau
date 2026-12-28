@@ -142,7 +142,14 @@ def register_openui(app: FastAPI, *, agent_registry: Any) -> None:
     @router.post("/query")
     async def openui_query(body: QueryRequest, request: Request, identity: Identity = Depends(verify_api_key)):
         from app.auth.roles import NOT_OWNER_DETAIL, begin_run_role, owns
-        from app.openui.query import QueryToolError, agent_tools, call_query_tool, query_tools
+        from app.openui.query import (
+            QueryArgumentError,
+            QueryToolError,
+            agent_tools,
+            call_query_tool,
+            first_line,
+            query_tools,
+        )
 
         started = time.monotonic()
         role = identity.role if identity.source == "session" else None
@@ -174,8 +181,11 @@ def register_openui(app: FastAPI, *, agent_registry: Any) -> None:
                 data = await asyncio.wait_for(call_query_tool(tool, arguments), timeout=TIMEOUT_SECONDS)
             except TimeoutError as exc:
                 raise _refuse(504, "timeout", f"{tool_name} did not answer in time.") from exc
+            except QueryArgumentError as exc:
+                # PRP-0295 (UDR-0275 D4): a missing / null required argument or a validation error is the caller's.
+                raise _refuse(400, "bad_arguments", f"{tool_name}: {exc}") from exc
             except QueryToolError as exc:
-                raise _refuse(502, "tool_error", f"{tool_name} failed: {exc}"[:500]) from exc
+                raise _refuse(502, "tool_error", f"{tool_name} failed: {first_line(str(exc))}") from exc
             payload = {"data": data}
             if len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")) > MAX_RESULT_BYTES:
                 raise _refuse(502, "result_too_large", f"{tool_name} returned too much data for a visual.")

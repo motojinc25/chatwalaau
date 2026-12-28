@@ -88,6 +88,31 @@ function arr<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
 }
 
+/**
+ * The ONE way a model value becomes text (PRP-0295, UDR-0275 D2): a string as written, a number localized, a boolean
+ * as text, null as nothing, an array joined with ", ", an object as compact JSON (cut at 200 characters). A cut
+ * statement while an answer streams, or a Query result of another shape, must never throw in a renderer.
+ */
+export function toText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value.toLocaleString() : String(value)
+  if (typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) return value.map(toText).join(', ')
+  let json: string
+  try {
+    json = JSON.stringify(value) ?? ''
+  } catch {
+    json = String(value)
+  }
+  return json.length > 200 ? `${json.slice(0, 197)}...` : json
+}
+
+/** True for a component the Renderer can draw (an element node), not a plain data object. */
+function isElement(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && typeof (value as { typeName?: unknown }).typeName === 'string'
+}
+
 /** Inline Markdown only (bold, italic, code, links, strike); links open in a new tab like MarkdownRenderer. */
 function InlineMarkdown({ text }: { text: string }) {
   return (
@@ -122,7 +147,7 @@ function chartRows(labels: string[], series: { name: string; values: number[] }[
 function ChartFrame({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <figure className="rounded-lg border border-border bg-card p-3">
-      {title ? <figcaption className="mb-2 font-medium text-sm">{title}</figcaption> : null}
+      {title ? <figcaption className="mb-2 font-medium text-sm">{toText(title)}</figcaption> : null}
       <div className="h-64 w-full text-xs">{children}</div>
     </figure>
   )
@@ -154,8 +179,8 @@ const GridView: R<typeof GridProps> = ({ props, renderNode }) => {
 const CardView: R<typeof CardProps> = ({ props, renderNode }) => (
   <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-card p-3">
     <div>
-      <h4 className="font-semibold text-sm">{props.title}</h4>
-      {props.description ? <p className="text-muted-foreground text-xs">{props.description}</p> : null}
+      <h4 className="font-semibold text-sm">{toText(props.title)}</h4>
+      {props.description ? <p className="text-muted-foreground text-xs">{toText(props.description)}</p> : null}
     </div>
     <div className="flex flex-col gap-2">{renderNode(props.children)}</div>
   </section>
@@ -186,7 +211,7 @@ const TabsView: R<typeof TabsProps> = ({ props, renderNode }) => {
                 ? 'border-primary font-medium text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}>
-            {tab?.props?.label ?? `Tab ${i + 1}`}
+            {toText(tab?.props?.label) || `Tab ${i + 1}`}
           </button>
         ))}
       </div>
@@ -199,12 +224,12 @@ const HeadingView: R<typeof HeadingProps> = ({ props }) => {
   const level = props.level ?? '2'
   const cls =
     level === '1' ? 'text-lg font-semibold' : level === '3' ? 'text-sm font-semibold' : 'text-base font-semibold'
-  return <div className={cls}>{props.text}</div>
+  return <div className={cls}>{toText(props.text)}</div>
 }
 
 const TextView: R<typeof TextProps> = ({ props }) => (
   <p className="text-sm leading-relaxed">
-    <InlineMarkdown text={String(props.text ?? '')} />
+    <InlineMarkdown text={toText(props.text)} />
   </p>
 )
 
@@ -214,15 +239,17 @@ const MetricView: R<typeof MetricProps> = ({ props }) => {
     props.trend === 'up' ? 'text-emerald-600' : props.trend === 'down' ? 'text-red-600' : 'text-muted-foreground'
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card p-3">
-      <span className="truncate text-muted-foreground text-xs">{props.label}</span>
+      <span className="truncate text-muted-foreground text-xs">{toText(props.label)}</span>
       <span className="font-semibold text-2xl tabular-nums">
-        {typeof props.value === 'number' ? props.value.toLocaleString() : props.value}
-        {props.unit ? <span className="ml-1 font-normal text-muted-foreground text-sm">{props.unit}</span> : null}
+        {toText(props.value)}
+        {props.unit ? (
+          <span className="ml-1 font-normal text-muted-foreground text-sm">{toText(props.unit)}</span>
+        ) : null}
       </span>
       {props.delta || props.trend ? (
         <span className={cn('flex items-center gap-1 text-xs', trendColor)}>
           {props.trend ? <Arrow className="h-3.5 w-3.5" /> : null}
-          {props.delta}
+          {toText(props.delta)}
         </span>
       ) : null}
     </div>
@@ -235,7 +262,7 @@ const BadgeView: R<typeof BadgeProps> = ({ props }) => (
       'inline-flex items-center rounded-full border px-2 py-0.5 font-medium text-xs',
       TONE_SOFT[tone(props.tone)],
     )}>
-    {props.text}
+    {toText(props.text)}
   </span>
 )
 
@@ -245,7 +272,7 @@ const ProgressView: R<typeof ProgressProps> = ({ props }) => {
   return (
     <div className="flex min-w-[8rem] flex-col gap-1">
       <div className="flex justify-between gap-2 text-xs">
-        <span className="truncate">{props.label}</span>
+        <span className="truncate">{toText(props.label)}</span>
         <span className="text-muted-foreground tabular-nums">{Math.round(pct)}%</span>
       </div>
       <div
@@ -268,7 +295,7 @@ const TableView: R<typeof TableProps> = ({ props, renderNode }) => {
       <table className="w-full border-collapse text-sm">
         {props.caption ? (
           <caption className="caption-bottom px-2 py-1.5 text-left text-muted-foreground text-xs">
-            {props.caption}
+            {toText(props.caption)}
           </caption>
         ) : null}
         <thead className="bg-muted">
@@ -276,7 +303,7 @@ const TableView: R<typeof TableProps> = ({ props, renderNode }) => {
             {columns.map((c, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: columns may repeat a label
               <th key={i} className="border-border border-b px-3 py-2 text-left font-semibold">
-                {c}
+                {toText(c)}
               </th>
             ))}
           </tr>
@@ -288,11 +315,7 @@ const TableView: R<typeof TableProps> = ({ props, renderNode }) => {
               {arr<unknown>(row).map((cell, c) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: cells have no id
                 <td key={c} className="border-border border-b px-3 py-2 align-top">
-                  {cell !== null && typeof cell === 'object'
-                    ? renderNode(cell)
-                    : typeof cell === 'number'
-                      ? cell.toLocaleString()
-                      : String(cell ?? '')}
+                  {isElement(cell) ? renderNode(cell) : toText(cell)}
                 </td>
               ))}
             </tr>
@@ -398,8 +421,8 @@ const PieChartView: R<typeof PieChartProps> = ({ props }) => {
 
 const CalloutView: R<typeof CalloutProps> = ({ props }) => (
   <div className={cn('rounded-lg border px-3 py-2 text-sm', TONE_SOFT[tone(props.tone)])}>
-    {props.title ? <div className="mb-0.5 font-semibold">{props.title}</div> : null}
-    <InlineMarkdown text={String(props.text ?? '')} />
+    {props.title ? <div className="mb-0.5 font-semibold">{toText(props.title)}</div> : null}
+    <InlineMarkdown text={toText(props.text)} />
   </div>
 )
 
@@ -411,7 +434,7 @@ const ListView: R<typeof ListProps> = ({ props }) => {
       {items.map((item, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: items may repeat
         <li key={i}>
-          <InlineMarkdown text={String(item)} />
+          <InlineMarkdown text={toText(item)} />
         </li>
       ))}
     </Tag>
@@ -423,8 +446,8 @@ const KeyValueView: R<typeof KeyValueProps> = ({ props }) => (
     {arr<{ key: string; value: string | number }>(props.pairs).map((p, i) => (
       // biome-ignore lint/suspicious/noArrayIndexKey: keys may repeat
       <div key={i} className="contents">
-        <dt className="text-muted-foreground">{p.key}</dt>
-        <dd className="tabular-nums">{typeof p.value === 'number' ? p.value.toLocaleString() : p.value}</dd>
+        <dt className="text-muted-foreground">{toText(p?.key)}</dt>
+        <dd className="tabular-nums">{toText(p?.value)}</dd>
       </div>
     ))}
   </dl>
@@ -436,16 +459,16 @@ const TimelineView: R<typeof TimelineProps> = ({ props }) => (
       // biome-ignore lint/suspicious/noArrayIndexKey: events have no id
       <li key={i} className="relative text-sm">
         <span
-          className={cn('-left-[1.3rem] absolute top-1.5 h-2.5 w-2.5 rounded-full', TONE_DOT[tone(item.tone)])}
+          className={cn('-left-[1.3rem] absolute top-1.5 h-2.5 w-2.5 rounded-full', TONE_DOT[tone(item?.tone)])}
           aria-hidden
         />
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-medium">{item.title}</span>
-          {item.time ? <span className="text-muted-foreground text-xs">{item.time}</span> : null}
+          <span className="font-medium">{toText(item?.title)}</span>
+          {item?.time ? <span className="text-muted-foreground text-xs">{toText(item.time)}</span> : null}
         </div>
-        {item.text ? (
+        {item?.text ? (
           <div className="text-muted-foreground">
-            <InlineMarkdown text={String(item.text)} />
+            <InlineMarkdown text={toText(item.text)} />
           </div>
         ) : null}
       </li>

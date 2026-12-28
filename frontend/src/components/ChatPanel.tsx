@@ -1132,6 +1132,7 @@ export function ChatPanel({
                         !discussionWaiting &&
                         !saveRetry
                       }
+                      openuiStreaming={i === messages.length - 1 && msg.role === 'assistant' && isLoading}
                       onBranch={onBranchFromMessage}
                       translateThreadId={msg.discussion ? undefined : threadId}
                       onTranslations={handleTranslations}

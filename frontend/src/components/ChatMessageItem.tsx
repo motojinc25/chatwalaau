@@ -67,7 +67,7 @@ import { type Language, languageKey, textDirection } from '@/lib/translation'
 import { openUploadFullSize } from '@/lib/uploads'
 import { splitUserFences, tidyTextSegment } from '@/lib/userFences'
 import { cn } from '@/lib/utils'
-import { OpenUIInteractiveContext } from '@/openui/interaction'
+import { OpenUIInteractiveContext, OpenUIStreamingContext } from '@/openui/interaction'
 import type { ChatMessage } from '@/types/chat'
 
 // MCP App Views load the MCP Apps SDK only when a View is shown (CTR-0068 v2, PRP-0240).
@@ -159,6 +159,8 @@ interface ChatMessageItemProps {
    * the chat's last message when it is an assistant message and the chat is idle.
    */
   openuiInteractive?: boolean
+  /** This message is the answer being streamed (PRP-0295, UDR-0275 D1): OpenUI visuals render it as streaming. */
+  openuiStreaming?: boolean
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -454,6 +456,7 @@ function ChatMessageItemImpl({
   onSetContext,
   contextDisabled = false,
   openuiInteractive = false,
+  openuiStreaming = false,
 }: ChatMessageItemProps) {
   const isUser = message.role === 'user'
   const hasTextContent = message.content != null && message.content.trim().length > 0
@@ -878,26 +881,28 @@ function ChatMessageItemImpl({
                   message.discussion?.status === 'interrupted' && 'opacity-60',
                 )}>
                 <OpenUIInteractiveContext.Provider value={openuiInteractive}>
-                  <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
-                    {translatedPage ? (
-                      <div
-                        key={translatedPage.key}
-                        dir={textDirection(translatedPage.lang)}
-                        lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
-                        data-testid="translated-answer">
-                        {shownText ? (
-                          <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
-                        ) : (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                        )}
-                      </div>
-                    ) : (
-                      <MarkdownRenderer
-                        content={message.structured ? toJsonCodeFence(message.content) : message.content}
-                        foldHeadings={foldHeadings}
-                      />
-                    )}
-                  </HeadingFoldContext.Provider>
+                  <OpenUIStreamingContext.Provider value={openuiStreaming}>
+                    <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
+                      {translatedPage ? (
+                        <div
+                          key={translatedPage.key}
+                          dir={textDirection(translatedPage.lang)}
+                          lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
+                          data-testid="translated-answer">
+                          {shownText ? (
+                            <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
+                          ) : (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                          )}
+                        </div>
+                      ) : (
+                        <MarkdownRenderer
+                          content={message.structured ? toJsonCodeFence(message.content) : message.content}
+                          foldHeadings={foldHeadings}
+                        />
+                      )}
+                    </HeadingFoldContext.Provider>
+                  </OpenUIStreamingContext.Provider>
                 </OpenUIInteractiveContext.Provider>
               </div>
             ) : (

@@ -144,8 +144,11 @@ def weather_geocode_city(
         logger.info("Geocoded '%s' -> %s, %s (%s)", city, location.name, location.country, location.coordinates)
         return json.dumps(asdict(location))
     except ValueError as e:
+        # PRP-0295 (UDR-0275 D5): a failed lookup is visible in the log (a visual's Query depends on it).
+        logger.warning("Geocoding '%s' failed: %s", city, e)
         return str(e)
     except httpx.HTTPError as e:
+        logger.warning("Geocoding '%s' failed: %s: %s", city, type(e).__name__, e)
         return f"Error fetching coordinates: {e}"
 
 
