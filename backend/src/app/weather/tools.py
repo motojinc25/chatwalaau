@@ -146,10 +146,11 @@ def weather_geocode_city(
     except ValueError as e:
         # PRP-0295 (UDR-0275 D5): a failed lookup is visible in the log (a visual's Query depends on it).
         logger.warning("Geocoding '%s' failed: %s", city, e)
-        return str(e)
+        # PRP-0296 (UDR-0276 D1, CTR-0027 v3): errors are reported in the JSON result, like the other weather tools.
+        return json.dumps({"error": str(e)})
     except httpx.HTTPError as e:
         logger.warning("Geocoding '%s' failed: %s: %s", city, type(e).__name__, e)
-        return f"Error fetching coordinates: {e}"
+        return json.dumps({"error": f"Error fetching coordinates: {e}"})
 
 
 def weather_get_current(

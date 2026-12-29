@@ -230,6 +230,7 @@ tile = Metric("Temperature", now.temperature, "°C", now.description)
 
 - First argument: the tool name. Second: its arguments; they may use $variables. Third: the defaults.
 - The defaults are shown until the tool answers, and they are ALL that older answers and shared links ever show. Call the tool yourself first, then put the real values you got into the defaults (a few rows of a list are enough), and use the same data shape the tool returns.
+- Each tool under "Tools for Query" shows its result after "->". Read fields with exactly that path (for example geo.coordinates.latitude), give the defaults the same shape, and chain Queries by passing a field of one Query into the arguments of the next.
 - Read results with dot access: now.temperature; on a list, rows.title gives the title of every row. Use @Each, @Filter, @Count and the other built-ins to build tables and figures from them.
 - Bind a field to a $variable with its last argument (Select, RadioGroup, TextField, NumberField, DateField, Checkbox). Changing the field re-runs every Query that uses the $variable.
 - When the user wants data from a listed tool to stay current ("latest", "live", "up to date"), show it with Query, even as a table: write the values you read as the defaults instead of fixed values.

@@ -63,9 +63,12 @@ class UiResourceData:
 _ui_tools: dict[str, UiToolMetadata] = {}  # tool_name -> metadata
 _resource_cache: dict[tuple[str, str], UiResourceData] = {}  # (server, resource_uri) -> data
 _tool_visibility: dict[tuple[str, str], list[str]] = {}  # (server, MCP tool name) -> visibility
-# MCP tools whose tools/list entry declares ``annotations.readOnlyHint: true`` -- the ONLY MCP tools a visual answer
+# MCP tools whose tools/list entry declares the readOnlyHint annotation (true) -- the ONLY MCP tools a visual answer
 # may Query (PRP-0294, UDR-0274 D2) -- keyed by (server, exposed name), with the original MCP name to call.
 _read_only_tools: dict[tuple[str, str], str] = {}
+# The declared ``outputSchema`` of MCP tools, keyed by (server, exposed name): shown to the model as the result shape
+# of a Query tool (PRP-0296, UDR-0276 D2).
+_output_schemas: dict[tuple[str, str], dict[str, Any]] = {}
 
 
 def get_ui_tool_metadata(tool_name: str) -> UiToolMetadata | None:
@@ -166,6 +169,7 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
     _resource_cache.clear()
     _tool_visibility.clear()
     _read_only_tools.clear()
+    _output_schemas.clear()
 
     for i, tool in enumerate(mcp_tools):
         server_name = server_configs[i]["name"] if i < len(server_configs) else f"server_{i}"
@@ -184,6 +188,9 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
             meta = connection.meta(td)
             if name and _read_only_hint(td):
                 _read_only_tools[(server_name, _exposed_name(name))] = name
+            schema = _output_schema(td)
+            if name and schema:
+                _output_schemas[(server_name, _exposed_name(name))] = schema
             if name and meta:
                 register_ui_tool(server_name, name, meta)
 
@@ -198,14 +205,24 @@ async def discover_ui_tools(mcp_tools: list, server_configs: list) -> None:
 
 
 def _read_only_hint(definition: Any) -> bool:
-    """True when a tool definition declares ``annotations.readOnlyHint: true`` (MCP spec tool annotations)."""
+    """True when a tool definition declares ``readOnlyHint: true`` (MCP tool annotations).
+
+    MCP 2 types are snake_case attributes (``annotations.read_only_hint``); the camelCase name exists on the wire only
+    (UDR-0221 D3). Reading ``readOnlyHint`` would always give None (fixed in PRP-0296).
+    """
     annotations = getattr(definition, "annotations", None)
-    if annotations is None:
-        return False
-    hint = (
-        annotations.get("readOnlyHint") if isinstance(annotations, dict) else getattr(annotations, "readOnlyHint", None)
-    )
-    return hint is True
+    return getattr(annotations, "read_only_hint", None) is True
+
+
+def _output_schema(definition: Any) -> dict[str, Any] | None:
+    """A tool definition's ``outputSchema`` (MCP 2 attribute ``output_schema``) as a dict, or None."""
+    schema = getattr(definition, "output_schema", None)
+    return schema if isinstance(schema, dict) and schema else None
+
+
+def mcp_output_schema(server_name: str, exposed_name: str) -> dict[str, Any] | None:
+    """The declared result schema of an MCP tool, or None (PRP-0296, UDR-0276 D2)."""
+    return _output_schemas.get((server_name, exposed_name))
 
 
 def read_only_mcp_tool(server_name: str, exposed_name: str) -> str | None:

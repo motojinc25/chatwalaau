@@ -31,6 +31,31 @@ BUILTIN_QUERY_PREFIXES: tuple[str, ...] = ("weather_",)
 #: The guide lists at most this many tools, each description cut at MAX_DESCRIPTION characters (D3).
 MAX_LISTED_TOOLS = 24
 MAX_DESCRIPTION = 200
+MAX_SHAPE = 300
+
+#: The result shapes of the built-in Query tools, shown after "->" in "Tools for Query" (PRP-0296, UDR-0276 D2).
+#: Integration tests compare them with the tools' real output keys -- update both together.
+BUILTIN_RESULT_SHAPES: dict[str, str] = {
+    "weather_geocode_city": (
+        "{name: string, country: string, region: string, coordinates: {latitude: number, longitude: number}}"
+    ),
+    "weather_get_current": (
+        "{location: string, conditions: string, temperature: string, feelsLike: string, humidity: string, "
+        'wind: string, precipitation: string, dataTime: string} (values are text with units, e.g. "3.3°C")'
+    ),
+    "weather_get_forecast": (
+        "{location: string, timezone: string, days: {date: string, conditions: string, tempMax: string, "
+        "tempMin: string, precipitation: string, precipitationProbability: string}[]}"
+    ),
+    "rag_search": (
+        "{query: string, collection: string, results: {text: string, source: string, page: number, "
+        "chunk_index: number, distance: number}[]}"
+    ),
+    "ontology_query": (
+        "action catalog: {ontologies: {id: string, name: string, description: string}[]}; "
+        "query / explain / validate: text"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -43,6 +68,7 @@ class QueryTool:
     kind: str  # "function" | "mcp"
     target: Any  # the FunctionTool, or the MCP tool object
     mcp_name: str = ""  # the original MCP tool name (kind "mcp")
+    result_shape: str = ""  # shown after "->" in the guide (PRP-0296); "" when unknown
 
 
 def is_builtin_query_tool(name: str) -> bool:
@@ -77,8 +103,32 @@ def _schema(fn: Any) -> dict[str, Any]:
     return schema if isinstance(schema, dict) else {}
 
 
+def shape_of(schema: Any, depth: int = 3) -> str:
+    """A compact type of a JSON Schema: ``{name: string, items: {id: number}[]}`` (PRP-0296, UDR-0276 D2)."""
+    if not isinstance(schema, dict):
+        return "any"
+    kind = schema.get("type")
+    if kind == "object" or "properties" in schema:
+        props = schema.get("properties")
+        if not isinstance(props, dict) or not props or depth <= 0:
+            return "object"
+        required = set(schema.get("required") or [])
+        inner = ", ".join(
+            f"{key}{'' if key in required or not required else '?'}: {shape_of(value, depth - 1)}"
+            for key, value in props.items()
+        )
+        return "{" + inner + "}"
+    if kind == "array":
+        return f"{shape_of(schema.get('items'), depth - 1)}[]" if depth > 0 else "array"
+    return _type_of(schema)
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
 def _mcp_entries(tool: Any) -> list[QueryTool]:
-    from app.mcp_apps.manager import read_only_mcp_tool
+    from app.mcp_apps.manager import mcp_output_schema, read_only_mcp_tool
 
     server = getattr(tool, "name", "") or ""
     allowed = getattr(tool, "allowed_tools", None)
@@ -90,7 +140,18 @@ def _mcp_entries(tool: Any) -> list[QueryTool]:
         original = read_only_mcp_tool(server, name)
         if original is None:
             continue
-        out.append(QueryTool(name, getattr(fn, "description", "") or "", _schema(fn), "mcp", tool, mcp_name=original))
+        schema = mcp_output_schema(server, name)
+        out.append(
+            QueryTool(
+                name,
+                getattr(fn, "description", "") or "",
+                _schema(fn),
+                "mcp",
+                tool,
+                mcp_name=original,
+                result_shape=_cut(shape_of(schema), MAX_SHAPE) if schema else "",
+            )
+        )
     return out
 
 
@@ -119,7 +180,16 @@ def query_tools(tools: Iterable[Any], *, role: str | None = None) -> list[QueryT
             fn = _function_tool(tool)
             if fn is None or not is_builtin_query_tool(getattr(fn, "name", "") or ""):
                 continue
-            entries = [QueryTool(fn.name, getattr(fn, "description", "") or "", _schema(fn), "function", fn)]
+            entries = [
+                QueryTool(
+                    fn.name,
+                    getattr(fn, "description", "") or "",
+                    _schema(fn),
+                    "function",
+                    fn,
+                    result_shape=BUILTIN_RESULT_SHAPES.get(fn.name, ""),
+                )
+            ]
         for entry in entries:
             if entry.name in seen or not tool_allowed(entry.name, role):
                 continue
@@ -159,8 +229,9 @@ def render_query_tools(tools: Sequence[QueryTool]) -> str:
         description = " ".join(tool.description.split())
         if len(description) > MAX_DESCRIPTION:
             description = description[: MAX_DESCRIPTION - 3].rstrip() + "..."
-        lines.append(f"- {_signature(tool)}" + (f" -- {description}" if description else ""))
-    lines += ["", "These tools only read. Use no other tool name in Query."]
+        shape = f" -> {tool.result_shape}" if tool.result_shape else ""
+        lines.append(f"- {_signature(tool)}{shape}" + (f" -- {description}" if description else ""))
+    lines += ["", "These tools only read. Use no other tool name in Query. The shape after -> is the result to read."]
     return "\n".join(lines)
 
 
@@ -190,6 +261,22 @@ def _from_text(text: str) -> Any:
         return json.loads(text)
     except (TypeError, ValueError):
         return text
+
+
+def tool_failure(data: Any) -> str | None:
+    """The error of a Query tool result that reports a failure, else None (PRP-0296, UDR-0276 D1).
+
+    A failure is an object whose ``error`` is a non-empty string, or a text whose first word is ``Error``. Built-in
+    tools report failures this way (weather, rag_search, ontology_query); success is never such a value.
+    """
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        return None
+    if isinstance(data, str) and data.lstrip().startswith("Error"):
+        return data.strip()
+    return None
 
 
 def _plain(value: Any) -> Any:
@@ -223,9 +310,14 @@ async def call_query_tool(tool: QueryTool, arguments: dict[str, Any]) -> Any:
             raise QueryToolError(" ".join(t for t in texts if t) or "the MCP tool reported an error")
         structured = connection.structured_content(result)
         if structured is not None:
-            return structured
-        texts = [getattr(c, "text", None) for c in getattr(result, "content", None) or []]
-        return _from_text("".join(t for t in texts if isinstance(t, str)))
+            data = structured
+        else:
+            texts = [getattr(c, "text", None) for c in getattr(result, "content", None) or []]
+            data = _from_text("".join(t for t in texts if isinstance(t, str)))
+        # An MCP tool reports failures with isError (above); an `error` string field counts too, a text does not.
+        if isinstance(data, dict) and tool_failure(data):
+            raise QueryToolError(tool_failure(data) or "the MCP tool reported an error")
+        return data
     missing = missing_required(tool, arguments)
     if missing:
         raise QueryArgumentError(", ".join(missing) + (" are required" if len(missing) > 1 else " is required"))
@@ -236,12 +328,17 @@ async def call_query_tool(tool: QueryTool, arguments: dict[str, Any]) -> Any:
             # "Invalid arguments ...: N validation errors" + the first field and its problem.
             raise QueryArgumentError(first_line(str(exc), lines=3)) from exc
         raise QueryToolError(str(exc) or type(exc).__name__) from exc
-    return _plain(result)
+    data = _plain(result)
+    failure = tool_failure(data)
+    if failure:
+        raise QueryToolError(failure)
+    return data
 
 
 __all__ = [
     "BUILTIN_QUERY_PREFIXES",
     "BUILTIN_QUERY_TOOLS",
+    "BUILTIN_RESULT_SHAPES",
     "MAX_DESCRIPTION",
     "MAX_LISTED_TOOLS",
     "QueryArgumentError",
@@ -254,4 +351,6 @@ __all__ = [
     "missing_required",
     "query_tools",
     "render_query_tools",
+    "shape_of",
+    "tool_failure",
 ]
