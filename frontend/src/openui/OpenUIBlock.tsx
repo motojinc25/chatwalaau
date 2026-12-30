@@ -6,11 +6,13 @@
 // the chat's host (PRP-0292, UDR-0272 D2 / D3). Stage 3 (PRP-0294, UDR-0274 D5): a toolProvider exists ONLY while this
 // is the latest idle answer, so a Query runs there and nowhere else -- older answers, shared links, previews and a
 // streaming answer show the Query defaults. The same tool and arguments are fetched at most once a minute.
+// PRP-0297 (UDR-0277 D3): a failed Query is held, not reported to the library (no console error); the visual is
+// dimmed under "Live data could not be loaded" and Retry asks again for every held call.
 import './devtools-guard'
 
 import { Renderer } from '@openuidev/react-lang'
 import { Code, LayoutDashboard } from 'lucide-react'
-import { Component, type ReactNode, useContext, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import { CodeBlock } from '@/components/CodeBlock'
 import { Button } from '@/components/ui/button'
 import {
@@ -81,6 +83,12 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   // Stage 3: Queries run through the chat's host, only while interactive (UDR-0274 D5).
   const fetched = useRef(new Map<string, { at: number; data: unknown }>())
   const [queryFailed, setQueryFailed] = useState(false)
+  // PRP-0297 (UDR-0277 D3): failed calls waiting for Retry, by tool and arguments.
+  const held = useRef(
+    new Map<string, { name: string; args: Record<string, unknown>; settle: (r: ToolResult) => void }>(),
+  )
+  const [heldCount, setHeldCount] = useState(0)
+  const [retrying, setRetrying] = useState(false)
   const query = host?.query
   const toolProvider = useMemo(() => {
     if (!interactive || !query) return null
@@ -103,14 +111,35 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
           fetched.current.set(key, { at: Date.now(), data })
           setQueryFailed(false)
           return asToolResult(data)
-        } catch (error) {
-          setQueryFailed(true)
-          const text = error instanceof Error ? error.message : String(error)
-          return { isError: true, content: [{ type: 'text' as const, text }] } satisfies ToolResult
+        } catch {
+          // PRP-0297 (UDR-0277 D3): a tool failure is expected (a slow upstream service). Returning an error would make
+          // the library log it to the console; the call is held instead and settles when Retry succeeds. Until then
+          // the library keeps the previous data or the defaults, and the visual is dimmed under the error line.
+          return new Promise<ToolResult>((settle) => {
+            held.current.set(key, { name, args: args ?? {}, settle })
+            setHeldCount(held.current.size)
+          })
         }
       },
     }
   }, [interactive, query])
+  const retry = useCallback(async () => {
+    if (!query || retrying) return
+    setRetrying(true)
+    for (const [key, call] of [...held.current]) {
+      try {
+        const data = await query(call.name, call.args)
+        fetched.current.set(key, { at: Date.now(), data })
+        held.current.delete(key)
+        call.settle(asToolResult(data))
+      } catch {
+        // Still failing: stays held for the next Retry.
+      }
+    }
+    setHeldCount(held.current.size)
+    setRetrying(false)
+  }, [query, retrying])
+  const failed = interactive && (queryFailed || heldCount > 0)
   const actions = useMemo<BlockActions>(
     () => ({
       stage: (formName, entries) => {
@@ -145,7 +174,10 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
       <div className={view === 'visual' && !empty ? '' : 'hidden'}>
         <RenderBoundary resetKey={source} fallback={code}>
           <BlockActionContext.Provider value={actions}>
-            <div className="openui-visual flex flex-col gap-3" data-testid="openui-visual">
+            <div
+              className={`openui-visual flex flex-col gap-3${failed ? ' opacity-60' : ''}`}
+              data-testid="openui-visual"
+              data-stale={failed ? 'true' : undefined}>
               <Renderer
                 response={source}
                 library={openuiLibrary}
@@ -158,10 +190,21 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
           </BlockActionContext.Provider>
         </RenderBoundary>
       </div>
-      {view === 'visual' && !empty && interactive && queryFailed ? (
-        <p className="mt-1 text-muted-foreground text-xs" data-testid="openui-query-error">
-          Live data could not be loaded
-        </p>
+      {view === 'visual' && !empty && failed ? (
+        <div className="mt-1 flex items-center gap-2 text-muted-foreground text-xs">
+          <span data-testid="openui-query-error">Live data could not be loaded</span>
+          {heldCount > 0 ? (
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-xs"
+              disabled={retrying}
+              onClick={() => void retry()}
+              data-testid="openui-query-retry">
+              Retry
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {view === 'visual' && empty ? code : null}
       <div className={view === 'code' ? '' : 'hidden'}>{code}</div>

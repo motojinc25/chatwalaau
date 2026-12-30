@@ -8,9 +8,12 @@ this module has never used a ``@tool`` decorator, and the sentence that said it 
 contradicted a shipped decision (PRP-0185).
 """
 
+from collections import OrderedDict
 from dataclasses import asdict
 import json
 import logging
+import threading
+import time
 from typing import Annotated
 
 import httpx
@@ -24,14 +27,62 @@ logger = logging.getLogger(__name__)
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 
+# PRP-0297 (UDR-0277 D1, CTR-0027 v4): one shared client for every weather call. Connections are kept and reused,
+# so a call rarely needs a new TLS handshake or a new outbound port (App Service SNAT). Only setting up a connection
+# (TCP connect or TLS handshake) is tried again, up to CONNECT_RETRIES times; every call is a read-only GET. The
+# worst case (3 x 4 s connect + 10 s read) stays under the 30 s limit of POST /api/openui/query.
+CONNECT_TIMEOUT = 4.0
+READ_TIMEOUT = 10.0
+CONNECT_RETRIES = 2
+# PRP-0297 (UDR-0277 D2): successful city lookups are kept in this process for a day; failures are never kept.
+GEOCODE_TTL_SECONDS = 24 * 60 * 60
+GEOCODE_CACHE_MAX = 256
+
+_client: httpx.Client | None = None
+_client_lock = threading.Lock()
+_geocode_cache: OrderedDict[tuple[str, str], tuple[float, Location]] = OrderedDict()
+_geocode_lock = threading.Lock()
+
+
+def _http() -> httpx.Client:
+    """The shared weather HTTP client, created on first use."""
+    global _client
+    with _client_lock:
+        if _client is None:
+            _client = httpx.Client(
+                timeout=httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT),
+                transport=httpx.HTTPTransport(retries=CONNECT_RETRIES),
+            )
+        return _client
+
+
+def _get_json(url: str, params: dict) -> dict:
+    response = _http().get(url, params=params)
+    response.raise_for_status()
+    return response.json()
+
 
 def _geocode_city(city: str, country: str = "") -> Location:
-    """Convert city name to coordinates using Open-Meteo geocoding API."""
+    """Convert city name to coordinates (Open-Meteo geocoding API, kept for a day per city and country)."""
+    key = (city.strip().casefold(), country.strip().upper())
+    now = time.monotonic()
+    with _geocode_lock:
+        hit = _geocode_cache.get(key)
+        if hit and now - hit[0] < GEOCODE_TTL_SECONDS:
+            _geocode_cache.move_to_end(key)
+            return hit[1]
+    location = _lookup_city(city, country)
+    with _geocode_lock:
+        _geocode_cache[key] = (now, location)
+        _geocode_cache.move_to_end(key)
+        while len(_geocode_cache) > GEOCODE_CACHE_MAX:
+            _geocode_cache.popitem(last=False)
+    return location
+
+
+def _lookup_city(city: str, country: str) -> Location:
     params = {"name": city, "count": "5", "language": "en", "format": "json"}
-    with httpx.Client(timeout=10.0) as client:
-        response = client.get(GEOCODING_URL, params=params)
-        response.raise_for_status()
-        data = response.json()
+    data = _get_json(GEOCODING_URL, params)
 
     if "results" not in data or not data["results"]:
         msg = f"City '{city}' not found. Please check the spelling or try a different city name."
@@ -72,10 +123,7 @@ def _fetch_current_weather(coords: Coordinates) -> dict:
         ],
         "timezone": "auto",
     }
-    with httpx.Client(timeout=10.0) as client:
-        response = client.get(WEATHER_URL, params=params)
-        response.raise_for_status()
-        return response.json()
+    return _get_json(WEATHER_URL, params)
 
 
 def _fetch_weekly_forecast(coords: Coordinates) -> dict:
@@ -93,10 +141,7 @@ def _fetch_weekly_forecast(coords: Coordinates) -> dict:
         "timezone": "auto",
         "forecast_days": 7,
     }
-    with httpx.Client(timeout=10.0) as client:
-        response = client.get(WEATHER_URL, params=params)
-        response.raise_for_status()
-        return response.json()
+    return _get_json(WEATHER_URL, params)
 
 
 def _get_weather_description(weather_code: int) -> str:
