@@ -8,11 +8,13 @@
 // streaming answer show the Query defaults. The same tool and arguments are fetched at most once a minute.
 // PRP-0297 (UDR-0277 D3): a failed Query is held, not reported to the library (no console error); the visual is
 // dimmed under "Live data could not be loaded" and Retry asks again for every held call.
+// PRP-0298 (UDR-0278 D1): a Query that reads another Query waits while that one is in flight or failed, so it never
+// fetches with the upstream's previous result (the last city's coordinates under the new city's name).
 import './devtools-guard'
 
 import { Renderer } from '@openuidev/react-lang'
 import { Code, LayoutDashboard } from 'lucide-react'
-import { Component, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useContext, useMemo, useRef, useState } from 'react'
 import { CodeBlock } from '@/components/CodeBlock'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,6 +28,7 @@ import {
   useOpenUIInteractive,
 } from './interaction'
 import { openuiLibrary } from './library'
+import { EMPTY_GRAPH, type QueryGraph, queryGraph, statementOf, upstreamOf } from './queryGraph'
 
 interface BoundaryProps {
   fallback: ReactNode
@@ -56,6 +59,13 @@ export const QUERY_FLOOR_MS = 60_000
 /** An MCP-style tool result for OpenUI's extractToolResult: the data, or an error with the server's message. */
 type ToolResult = { structuredContent?: unknown; content: { type: 'text'; text: string }[]; isError?: boolean }
 
+type PendingCall = {
+  name: string
+  args: Record<string, unknown>
+  statement: string | null
+  settle: (result: ToolResult) => void
+}
+
 function asToolResult(data: unknown): ToolResult {
   return data === null || data === undefined ? { content: [] } : { structuredContent: data, content: [] }
 }
@@ -83,62 +93,124 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   // Stage 3: Queries run through the chat's host, only while interactive (UDR-0274 D5).
   const fetched = useRef(new Map<string, { at: number; data: unknown }>())
   const [queryFailed, setQueryFailed] = useState(false)
+  // PRP-0298 (UDR-0278 D1): which Query reads which, from the parsed program.
+  const graph = useRef<QueryGraph>(EMPTY_GRAPH)
   // PRP-0297 (UDR-0277 D3): failed calls waiting for Retry, by tool and arguments.
-  const held = useRef(
-    new Map<string, { name: string; args: Record<string, unknown>; settle: (r: ToolResult) => void }>(),
-  )
+  const held = useRef(new Map<string, PendingCall>())
+  // PRP-0298 (UDR-0278 D1): calls waiting for an upstream Query (in flight or failed), by tool and arguments.
+  const deferred = useRef(new Map<string, PendingCall>())
+  const inflight = useRef(new Map<string, number>())
   const [heldCount, setHeldCount] = useState(0)
   const [retrying, setRetrying] = useState(false)
   const query = host?.query
-  const toolProvider = useMemo(() => {
+  const engine = useMemo(() => {
     if (!interactive || !query) return null
-    return {
-      callTool: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
-        // PRP-0295 (UDR-0275 D3): an empty argument means an upstream Query failed or has no such field; asking the
-        // server would only fail. The call is left pending (never settled), so the library keeps showing the previous
-        // data or the defaults and logs nothing; when the arguments change, the next call replaces it. The visual
-        // shows the error line.
-        const empty = Object.values(args ?? {}).some((v) => v === null || v === undefined)
-        if (empty) {
-          setQueryFailed(true)
-          return new Promise<ToolResult>(() => {})
-        }
-        const key = `${name}\u0000${JSON.stringify(args ?? {})}`
-        const last = fetched.current.get(key)
-        if (last && Date.now() - last.at < QUERY_FLOOR_MS) return asToolResult(last.data)
-        try {
-          const data = await query(name, args ?? {})
-          fetched.current.set(key, { at: Date.now(), data })
-          setQueryFailed(false)
-          return asToolResult(data)
-        } catch {
-          // PRP-0297 (UDR-0277 D3): a tool failure is expected (a slow upstream service). Returning an error would make
-          // the library log it to the console; the call is held instead and settles when Retry succeeds. Until then
-          // the library keeps the previous data or the defaults, and the visual is dimmed under the error line.
-          return new Promise<ToolResult>((settle) => {
-            held.current.set(key, { name, args: args ?? {}, settle })
-            setHeldCount(held.current.size)
-          })
-        }
-      },
+
+    // PRP-0298 (UDR-0278 D1): while a Query this one reads is in flight or failed, the library hands this one the
+    // upstream's PREVIOUS result (for example the last city's coordinates). Such a call waits instead of fetching
+    // data for the wrong input.
+    const waitsForUpstream = (statement: string | null) => {
+      if (!statement) return false
+      const upstream = upstreamOf(graph.current, statement)
+      if (upstream.size === 0) return false
+      for (const id of inflight.current.keys()) if (upstream.has(id)) return true
+      for (const call of held.current.values()) if (call.statement && upstream.has(call.statement)) return true
+      return false
     }
-  }, [interactive, query])
-  const retry = useCallback(async () => {
-    if (!query || retrying) return
-    setRetrying(true)
-    for (const [key, call] of [...held.current]) {
+
+    // Once an upstream settled, the library sends the downstream call again with the new values (that call replaces
+    // the waiting one). A waiting call whose values did not change is sent here, after the library had its turn.
+    let releasing = false
+    const release = () => {
+      if (releasing) return
+      releasing = true
+      setTimeout(() => {
+        releasing = false
+        for (const [key, call] of [...deferred.current]) {
+          if (waitsForUpstream(call.statement)) continue
+          deferred.current.delete(key)
+          void answer(key, call).then(call.settle)
+        }
+      }, 0)
+    }
+
+    const fetchNow = async (key: string, call: Omit<PendingCall, 'settle'>): Promise<ToolResult> => {
+      const { statement } = call
+      if (statement) inflight.current.set(statement, (inflight.current.get(statement) ?? 0) + 1)
       try {
         const data = await query(call.name, call.args)
         fetched.current.set(key, { at: Date.now(), data })
-        held.current.delete(key)
-        call.settle(asToolResult(data))
+        setQueryFailed(false)
+        release()
+        return asToolResult(data)
       } catch {
-        // Still failing: stays held for the next Retry.
+        // PRP-0297 (UDR-0277 D3): a tool failure is expected (a slow upstream service). Returning an error would make
+        // the library log it to the console; the call is held instead and settles when Retry succeeds. Until then
+        // the library keeps the previous data or the defaults, and the visual is dimmed under the error line.
+        return new Promise<ToolResult>((settle) => {
+          held.current.set(key, { ...call, settle })
+          setHeldCount(held.current.size)
+        })
+      } finally {
+        if (statement) {
+          const left = (inflight.current.get(statement) ?? 1) - 1
+          if (left > 0) inflight.current.set(statement, left)
+          else inflight.current.delete(statement)
+        }
       }
     }
-    setHeldCount(held.current.size)
-    setRetrying(false)
-  }, [query, retrying])
+
+    // The same tool and arguments are fetched at most once a minute.
+    const answer = (key: string, call: Omit<PendingCall, 'settle'>): Promise<ToolResult> => {
+      const last = fetched.current.get(key)
+      if (last && Date.now() - last.at < QUERY_FLOOR_MS) return Promise.resolve(asToolResult(last.data))
+      return fetchNow(key, call)
+    }
+
+    const callTool = async ({ name, arguments: given }: { name: string; arguments?: Record<string, unknown> }) => {
+      const args = given ?? {}
+      // PRP-0295 (UDR-0275 D3): an empty argument means an upstream Query failed or has no such field; asking the
+      // server would only fail. The call is left pending (never settled), so the library keeps showing the previous
+      // data or the defaults and logs nothing; when the arguments change, the next call replaces it. The visual
+      // shows the error line.
+      if (Object.values(args).some((v) => v === null || v === undefined)) {
+        setQueryFailed(true)
+        return new Promise<ToolResult>(() => {})
+      }
+      const key = `${name}\u0000${JSON.stringify(args)}`
+      const statement = statementOf(graph.current, name)
+      if (statement) {
+        // A new call of a statement replaces its waiting one (the library no longer wants that result).
+        for (const [k, call] of [...deferred.current]) if (call.statement === statement) deferred.current.delete(k)
+        if (waitsForUpstream(statement)) {
+          return new Promise<ToolResult>((settle) => {
+            deferred.current.set(key, { name, args, statement, settle })
+          })
+        }
+      }
+      return answer(key, { name, args, statement })
+    }
+
+    const retry = async () => {
+      setRetrying(true)
+      for (const [key, call] of [...held.current]) {
+        try {
+          const data = await query(call.name, call.args)
+          fetched.current.set(key, { at: Date.now(), data })
+          held.current.delete(key)
+          call.settle(asToolResult(data))
+        } catch {
+          // Still failing: stays held for the next Retry.
+        }
+      }
+      setHeldCount(held.current.size)
+      setRetrying(false)
+      release()
+    }
+
+    return { toolProvider: { callTool }, retry }
+  }, [interactive, query])
+  const toolProvider = engine?.toolProvider ?? null
   const failed = interactive && (queryFailed || heldCount > 0)
   const actions = useMemo<BlockActions>(
     () => ({
@@ -184,7 +256,10 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
                 isStreaming={streaming}
                 onAction={onAction}
                 toolProvider={toolProvider}
-                onParseResult={(result) => setEmpty(!result?.root)}
+                onParseResult={(result) => {
+                  setEmpty(!result?.root)
+                  graph.current = queryGraph(result?.queryStatements)
+                }}
               />
             </div>
           </BlockActionContext.Provider>
@@ -199,7 +274,7 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
               size="sm"
               className="h-auto p-0 text-xs"
               disabled={retrying}
-              onClick={() => void retry()}
+              onClick={() => void engine?.retry()}
               data-testid="openui-query-retry">
               Retry
             </Button>
