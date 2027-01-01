@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app.auth import Identity, roles, verify_api_key
 from app.core.config import settings
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import context_turns, index_store, translation, versions
+from app.session import context_turns, index_store, translation, versions, visual_states
 from app.session.bundle import BundleValidationError, import_bundle, write_export_bundle
 from app.session.storage import (
     DEFAULT_FOLDER_COLOR,
@@ -902,6 +902,9 @@ class SaveMessagesRequest(BaseModel):
     # PRP-0283 / UDR-0263 D5: a side question. The first new question's turn is saved out of context, and no plain
     # title is taken from it.
     exclude_from_context: bool = False
+    # PRP-0299 / UDR-0279 D3: the state of the latest visual answer the question was sent with (kept at the top level
+    # beside the messages, cut to visual_states.MAX_CHARS; never a reason to refuse the save).
+    visual_state: str | None = None
 
 
 def _to_maf_message_dict(msg: SaveMessageItem) -> dict[str, Any]:
@@ -1011,7 +1014,10 @@ async def save_messages(
         versions.prune(data)
         context_turns.prune(data)
         translation.prune(data)
+        visual_states.prune(data)
         side_question = context_turns.mark_first_question(data, fresh) if body.exclude_from_context else None
+        if body.visual_state:
+            visual_states.mark_first_question(data, fresh, body.visual_state)
         if not data.get("title"):
             for m in fresh:
                 if m["role"] == "user" and (side_question is None or m.get("message_id") != side_question):
@@ -1194,6 +1200,7 @@ async def delete_message(thread_id: str, index: int, expected_id: str | None = N
         versions.prune(data)
         context_turns.prune(data)
         translation.prune(data)
+        visual_states.prune(data)
         return True
 
     data = _update_session_or_error(thread_id, remove)
@@ -1334,6 +1341,7 @@ async def replace_turn(thread_id: str, index: int, body: ReplaceTurnRequest) -> 
         versions.prune(data)
         context_turns.prune(data)
         translation.prune(data)
+        visual_states.prune(data)
         return True
 
     data = _update_session_or_error(thread_id, replace)
@@ -1465,6 +1473,7 @@ async def get_version_preview(
         **found,
         "translations": translations,
         "context_excluded": sorted(context_turns.excluded_ids(data)),
+        visual_states.KEY: visual_states.for_messages(data, found["messages"]),
     }
 
 
@@ -1623,6 +1632,10 @@ async def fork_session(
     excluded = context_turns.for_copy(data, forked_messages)
     if excluded:
         new_data[context_turns.KEY] = excluded
+    # The visual states of the copied questions go with them (PRP-0299, UDR-0279 D3).
+    kept_states = visual_states.for_messages(data, forked_messages)
+    if kept_states:
+        new_data[visual_states.KEY] = kept_states
     cursor = data.get("memory_extracted_index")
     if isinstance(cursor, int) and not isinstance(cursor, bool):
         user_turns = sum(1 for m in forked_messages if m.get("role") == "user")

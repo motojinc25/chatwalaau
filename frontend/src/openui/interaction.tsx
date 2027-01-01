@@ -18,6 +18,8 @@ export interface OpenUIHost {
    * Error with the server's message. Absent where no chat can be asked (shared links, previews).
    */
   query?: (tool: string, args: Record<string, unknown>) => Promise<unknown>
+  /** The chat the answer belongs to (PRP-0299): the visual's state is kept for this chat's next question. */
+  threadId?: string | null
 }
 
 export const OpenUIHostContext = createContext<OpenUIHost | null>(null)
@@ -27,6 +29,8 @@ export const OpenUIInteractiveContext = createContext(false)
  * as isStreaming, so a cut statement is not reported as an error and Queries wait for the whole program.
  */
 export const OpenUIStreamingContext = createContext(false)
+/** The id of the answer that holds the block (PRP-0299, UDR-0279 D1): its visual state is sent under this id. */
+export const OpenUIMessageContext = createContext<string | null>(null)
 
 /** True when this visual's controls may be used: a host exists and the message is the latest, idle answer. */
 export function useOpenUIInteractive(): boolean {

@@ -306,6 +306,10 @@ export interface ChatMessage {
   mcpAppSource?: string
   /** Sent by an action in a visual answer (PRP-0292, UDR-0272 D2). Shown as a marker; never stored. */
   visualAction?: boolean
+  /** Set on a QUESTION sent with the state of the latest visual answer (PRP-0299, UDR-0279 D3): the text the model
+   *  read with it. Stored beside the messages as `visual_states`; shown on the question, never sent again except by a
+   *  regenerate or retry of this question. */
+  visualState?: string
   /** Model that generated this assistant message (CTR-0071, PRP-0035) */
   model?: string
   /** Citation markup the backend removed from this turn (CTR-0218, PRP-0178, UDR-0160

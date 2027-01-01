@@ -1569,6 +1569,14 @@ async def _stream_with_reasoning(
             if request_body.state.get("web_search") is False:
                 web_search_tokens.append(withhold_for_run(True))
 
+        # PRP-0299 (UDR-0279 D2, CTR-0009): the state of the latest visual answer rides on this turn's
+        # RunAgentInput.context and reaches the model for this run only -- where visual answers are on: the Prompt lane
+        # while openui_enabled, a harness agent whose YAML enables openUI; never a Temporary Chat.
+        if not temporary and _visual_answers_on(_harness_id if harness_run else None):
+            from app.openui.visual_state import inject_visual_state
+
+            inject_visual_state(messages, request_body.context)
+
         # Select agent: the harness run-target's cached agent (CTR-0193, UDR-0119
         # D3) or the registry's DEFAULT agent (CTR-0070). Since PRP-0184 there is no
         # per-message model: the registry default is the run-target's own model --
@@ -2817,6 +2825,19 @@ async def _stream_with_reasoning(
             thread_id=thread_id,
         )
     )
+
+
+def _visual_answers_on(harness_id: Any) -> bool:
+    """True when this run's lane shows visual answers (PRP-0299, UDR-0279 D2): the harness YAML's openUI.enabled for
+    a harness run, the App Setting openui_enabled otherwise."""
+    if not harness_id:
+        return bool(getattr(settings, "openui_enabled", False))
+    try:
+        from app.agent.harness.loader import resolve_spec
+
+        return bool(resolve_spec(str(harness_id)).openui_enabled)
+    except Exception:
+        return False
 
 
 def _excluded_from_context(request_body: AGUIRequest) -> bool:

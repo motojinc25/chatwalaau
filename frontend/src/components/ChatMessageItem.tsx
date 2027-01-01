@@ -67,7 +67,7 @@ import { type Language, languageKey, textDirection } from '@/lib/translation'
 import { openUploadFullSize } from '@/lib/uploads'
 import { splitUserFences, tidyTextSegment } from '@/lib/userFences'
 import { cn } from '@/lib/utils'
-import { OpenUIInteractiveContext, OpenUIStreamingContext } from '@/openui/interaction'
+import { OpenUIInteractiveContext, OpenUIMessageContext, OpenUIStreamingContext } from '@/openui/interaction'
 import type { ChatMessage } from '@/types/chat'
 
 // MCP App Views load the MCP Apps SDK only when a View is shown (CTR-0068 v2, PRP-0240).
@@ -785,6 +785,18 @@ function ChatMessageItemImpl({
                 Sent from a visual answer
               </div>
             )}
+            {/* Sent with the state of the latest visual answer (PRP-0299, UDR-0279 D3); stored beside the question. */}
+            {message.visualState && (
+              <details className="mt-1 text-[11px] text-muted-foreground" data-testid="visual-state-attached">
+                <summary className="flex cursor-pointer list-none items-center gap-1">
+                  <LayoutDashboard className="h-3 w-3" />
+                  Visual state attached
+                </summary>
+                <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/50 p-2 font-mono">
+                  {redact(message.visualState, `visual:${message.id}`)}
+                </pre>
+              </details>
+            )}
             {/*
               Pre-commit send failure (CTR-0004 v2, PRP-0110 / UDR-0088 D3). The turn
               never reached the agent, so it is safe to re-send: nothing was persisted
@@ -882,26 +894,28 @@ function ChatMessageItemImpl({
                 )}>
                 <OpenUIInteractiveContext.Provider value={openuiInteractive}>
                   <OpenUIStreamingContext.Provider value={openuiStreaming}>
-                    <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
-                      {translatedPage ? (
-                        <div
-                          key={translatedPage.key}
-                          dir={textDirection(translatedPage.lang)}
-                          lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
-                          data-testid="translated-answer">
-                          {shownText ? (
-                            <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
-                          ) : (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                          )}
-                        </div>
-                      ) : (
-                        <MarkdownRenderer
-                          content={message.structured ? toJsonCodeFence(message.content) : message.content}
-                          foldHeadings={foldHeadings}
-                        />
-                      )}
-                    </HeadingFoldContext.Provider>
+                    <OpenUIMessageContext.Provider value={message.id}>
+                      <HeadingFoldContext.Provider value={foldHeadings ? fold : null}>
+                        {translatedPage ? (
+                          <div
+                            key={translatedPage.key}
+                            dir={textDirection(translatedPage.lang)}
+                            lang={translatedPage.lang.startsWith('x:') ? undefined : translatedPage.lang}
+                            data-testid="translated-answer">
+                            {shownText ? (
+                              <MarkdownRenderer content={shownText} foldHeadings={foldHeadings} />
+                            ) : (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                            )}
+                          </div>
+                        ) : (
+                          <MarkdownRenderer
+                            content={message.structured ? toJsonCodeFence(message.content) : message.content}
+                            foldHeadings={foldHeadings}
+                          />
+                        )}
+                      </HeadingFoldContext.Provider>
+                    </OpenUIMessageContext.Provider>
                   </OpenUIStreamingContext.Provider>
                 </OpenUIInteractiveContext.Provider>
               </div>

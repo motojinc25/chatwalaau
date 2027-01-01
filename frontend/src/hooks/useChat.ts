@@ -3,6 +3,7 @@ import type { LiveDelegationEvent } from '@/hooks/useLiveVoice'
 import { convertMafMessages, fetchSessionMessages, parseVersionPoints } from '@/hooks/useSession'
 import { finalizeHarnessProgress, parseHarnessProgress } from '@/lib/harnessProgress'
 import { takeViewModelContext } from '@/lib/mcp-app-host'
+import { OPENUI_VISUAL_CONTEXT_PREFIX, takeVisualState } from '@/openui/visualState'
 import type {
   ChatMessage,
   HarnessProgress,
@@ -409,7 +410,12 @@ export function useChat(options?: UseChatOptions) {
    * a 4xx is final. Always reports completion so the session list refreshes.
    */
   const persistTurn = useCallback(
-    async (threadId: string, saveMessages: Record<string, unknown>[], excludeFromContext = false) => {
+    async (
+      threadId: string,
+      saveMessages: Record<string, unknown>[],
+      excludeFromContext = false,
+      visualState?: string,
+    ) => {
       // The pending folder rides along only while it is pending (PRP-0196): it matters
       // when this save creates the record because the init call failed; an append to an
       // existing record ignores it server-side (UDR-0178 D6).
@@ -419,6 +425,8 @@ export function useChat(options?: UseChatOptions) {
         ...(folderId ? { folder_id: folderId } : {}),
         // A side question (PRP-0283, UDR-0263 D5): the saved question's turn is out of context.
         ...(excludeFromContext ? { exclude_from_context: true } : {}),
+        // The state of the latest visual answer the question was sent with (PRP-0299, UDR-0279 D3).
+        ...(visualState ? { visual_state: visualState } : {}),
       })
       const url = `/api/sessions/${threadId}/messages`
       let saved = false
@@ -545,6 +553,7 @@ export function useChat(options?: UseChatOptions) {
               (data.messages as Record<string, unknown>[]) ?? [],
               data.translations,
               data.context_excluded,
+              data.visual_states,
             ),
           )
           setVersionPoints(parseVersionPoints(data.version_points))
@@ -583,6 +592,7 @@ export function useChat(options?: UseChatOptions) {
               (data.messages as Record<string, unknown>[]) ?? [],
               data.translations,
               data.context_excluded,
+              data.visual_states,
             ),
           )
           setVersionPoints(parseVersionPoints(data.version_points))
@@ -681,11 +691,21 @@ export function useChat(options?: UseChatOptions) {
          * regenerate, a retry or an edit of a turn that is out of context.
          */
         excludeFromContext?: boolean
+        /**
+         * The visual state a retry or a regenerate sends again (PRP-0299, UDR-0279 D2): the one its question was sent
+         * with. A new question takes the chat's pending state instead.
+         */
+        visualState?: string
       },
       // `committed` is true once the AG-UI stream emitted its first event (the turn
       // is live server-side); `success` is the pre-PRP-0110 stream-completed flag.
       // Only `committed` decides whether the composer keeps or restores the text.
     ): Promise<{ committed: boolean; success: boolean }> => {
+      // PRP-0299 (UDR-0279 D1 / D2): what the latest visual answer shows now goes with a new question, once (never in
+      // a Temporary Chat). A retry or a regenerate sends the state its question was sent with.
+      const visualState =
+        options?.visualState ??
+        (options?.skipUserMessage || temporaryRef.current ? undefined : takeVisualState(threadIdRef.current)?.text)
       const userMessage: ChatMessage = {
         id: crypto.randomUUID(),
         role: 'user',
@@ -695,6 +715,7 @@ export function useChat(options?: UseChatOptions) {
         ...(options?.mcpAppSource ? { mcpAppSource: options.mcpAppSource } : {}),
         ...(options?.visualAction ? { visualAction: true } : {}),
         ...(options?.excludeFromContext ? { outOfContext: true } : {}),
+        ...(visualState && !options?.skipUserMessage ? { visualState } : {}),
       }
 
       // A human-in-the-loop answer CONTINUES the run that paused (v0.117.1), so it continues
@@ -866,6 +887,7 @@ export function useChat(options?: UseChatOptions) {
         // MCP App model context (PRP-0240, UDR-0019 D13): each open View's last
         // ui/update-model-context rides on the next user turn as AG-UI context, once.
         const viewContext = options?.skipUserMessage ? [] : takeViewModelContext(threadIdRef.current)
+        if (visualState) viewContext.push({ description: OPENUI_VISUAL_CONTEXT_PREFIX, value: visualState })
         const response = await fetch('/ag-ui/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1431,7 +1453,12 @@ export function useChat(options?: UseChatOptions) {
             // Awaited (PRP-0174): the next turn's history is read from this save, so the
             // chat stays busy -- and is locked while a failed save is retried -- until it
             // is on disk or has definitively failed.
-            await persistTurn(threadIdRef.current, saveMessages, options?.excludeFromContext === true)
+            await persistTurn(
+              threadIdRef.current,
+              saveMessages,
+              options?.excludeFromContext === true,
+              options?.skipUserMessage ? undefined : visualState,
+            )
           }
         }
       } catch (error) {
@@ -1588,6 +1615,7 @@ export function useChat(options?: UseChatOptions) {
         // A failed first question of a version keeps its Versions bar (PRP-0282).
         versionAnchorFrom: failed.id,
         ...(failed.outOfContext ? { excludeFromContext: true } : {}),
+        ...(failed.visualState ? { visualState: failed.visualState } : {}),
       })
       if (!committed) {
         hadPrecommitFailureRef.current = true
@@ -1637,10 +1665,12 @@ export function useChat(options?: UseChatOptions) {
       // Find the preceding user message
       let userContent = ''
       let outOfContext = false
+      let visualState: string | undefined
       for (let i = idx - 1; i >= 0; i--) {
         if (current[i].role === 'user') {
           userContent = current[i].content
           outOfContext = current[i].outOfContext === true
+          visualState = current[i].visualState
           break
         }
       }
@@ -1659,6 +1689,7 @@ export function useChat(options?: UseChatOptions) {
         versionAnchorFrom: null,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
         ...(outOfContext ? { excludeFromContext: true } : {}),
+        ...(visualState ? { visualState } : {}),
       })
     },
     [streamResponse, startVersion],
@@ -1690,6 +1721,7 @@ export function useChat(options?: UseChatOptions) {
         versionAnchorFrom: user.id,
         ...(opts?.withoutWebSearch ? { withoutWebSearch: true } : {}),
         ...(user.outOfContext ? { excludeFromContext: true } : {}),
+        ...(user.visualState ? { visualState: user.visualState } : {}),
       })
     },
     [streamResponse, regenerateAssistantMessage],

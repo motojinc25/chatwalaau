@@ -992,6 +992,7 @@ export function ChatPanel({
         if (!res.ok) throw new Error(body?.detail?.message ?? `HTTP ${res.status}`)
         return body?.data ?? null
       },
+      threadId,
     }),
     [composerBusy, discussionWaiting, saveRetry, sendMessage, scrollToBottom, threadId, selectedHarnessId],
   )

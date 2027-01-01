@@ -10,11 +10,13 @@
 // dimmed under "Live data could not be loaded" and Retry asks again for every held call.
 // PRP-0298 (UDR-0278 D1): a Query that reads another Query waits while that one is in flight or failed, so it never
 // fetches with the upstream's previous result (the last city's coordinates under the new city's name).
+// PRP-0299 (UDR-0279 D1): while interactive, the block keeps what it shows now ($variables and live Query data) for
+// the chat's next question (visualState.ts).
 import './devtools-guard'
 
 import { Renderer } from '@openuidev/react-lang'
 import { Code, LayoutDashboard } from 'lucide-react'
-import { Component, type ReactNode, useContext, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CodeBlock } from '@/components/CodeBlock'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,12 +25,14 @@ import {
   composeActionMessage,
   type FormEntry,
   OpenUIHostContext,
+  OpenUIMessageContext,
   OpenUIStreamingContext,
   openSafeUrl,
   useOpenUIInteractive,
 } from './interaction'
 import { openuiLibrary } from './library'
 import { EMPTY_GRAPH, type QueryGraph, queryGraph, statementOf, upstreamOf } from './queryGraph'
+import { dropVisualState, formatVisualState, setVisualState } from './visualState'
 
 interface BoundaryProps {
   fallback: ReactNode
@@ -64,6 +68,11 @@ type PendingCall = {
   args: Record<string, unknown>
   statement: string | null
   settle: (result: ToolResult) => void
+}
+
+/** How a Query is named in the visual state: its statement and tool, or the tool alone (PRP-0299). */
+function queryLabel(call: { name: string; statement: string | null }): string {
+  return call.statement ? `${call.statement} (${call.name})` : call.name
 }
 
 function asToolResult(data: unknown): ToolResult {
@@ -102,9 +111,19 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   const inflight = useRef(new Map<string, number>())
   const [heldCount, setHeldCount] = useState(0)
   const [retrying, setRetrying] = useState(false)
+  // PRP-0299 (UDR-0279 D1): what the visual shows now, for the chat's next question.
+  const declared = useRef<Record<string, unknown>>({})
+  const chosen = useRef<Record<string, unknown>>({})
+  const live = useRef(new Map<string, unknown>())
+  const [stateTick, setStateTick] = useState(0)
   const query = host?.query
   const engine = useMemo(() => {
     if (!interactive || !query) return null
+
+    const record = (call: Omit<PendingCall, 'settle'>, data: unknown) => {
+      live.current.set(queryLabel(call), data)
+      setStateTick((n) => n + 1)
+    }
 
     // PRP-0298 (UDR-0278 D1): while a Query this one reads is in flight or failed, the library hands this one the
     // upstream's PREVIOUS result (for example the last city's coordinates). Such a call waits instead of fetching
@@ -141,6 +160,7 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
         const data = await query(call.name, call.args)
         fetched.current.set(key, { at: Date.now(), data })
         setQueryFailed(false)
+        record(call, data)
         release()
         return asToolResult(data)
       } catch {
@@ -163,7 +183,10 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
     // The same tool and arguments are fetched at most once a minute.
     const answer = (key: string, call: Omit<PendingCall, 'settle'>): Promise<ToolResult> => {
       const last = fetched.current.get(key)
-      if (last && Date.now() - last.at < QUERY_FLOOR_MS) return Promise.resolve(asToolResult(last.data))
+      if (last && Date.now() - last.at < QUERY_FLOOR_MS) {
+        record(call, last.data)
+        return Promise.resolve(asToolResult(last.data))
+      }
       return fetchNow(key, call)
     }
 
@@ -198,6 +221,7 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
           const data = await query(call.name, call.args)
           fetched.current.set(key, { at: Date.now(), data })
           held.current.delete(key)
+          record(call, data)
           call.settle(asToolResult(data))
         } catch {
           // Still failing: stays held for the next Retry.
@@ -212,6 +236,26 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
   }, [interactive, query])
   const toolProvider = engine?.toolProvider ?? null
   const failed = interactive && (queryFailed || heldCount > 0)
+
+  // PRP-0299 (UDR-0279 D1): keep the visual's state for the chat's next question while this is the latest idle answer.
+  const blockKey = useId()
+  const threadId = host?.threadId ?? null
+  const messageId = useContext(OpenUIMessageContext)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stateTick and heldCount mark changes of the refs read here.
+  useEffect(() => {
+    if (!interactive || !threadId || !messageId) {
+      dropVisualState(blockKey)
+      return
+    }
+    const variables = { ...declared.current, ...chosen.current }
+    const changed = Object.entries(chosen.current).some(
+      ([name, value]) => JSON.stringify(value) !== JSON.stringify(declared.current[name]),
+    )
+    const failedLabels = [...new Set([...held.current.values()].map(queryLabel))]
+    const text = formatVisualState({ variables, live: [...live.current], failed: failedLabels, changed })
+    setVisualState(blockKey, threadId, messageId, text)
+  }, [interactive, threadId, messageId, blockKey, stateTick, heldCount])
+  useEffect(() => () => dropVisualState(blockKey), [blockKey])
   const actions = useMemo<BlockActions>(
     () => ({
       stage: (formName, entries) => {
@@ -259,6 +303,14 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
                 onParseResult={(result) => {
                   setEmpty(!result?.root)
                   graph.current = queryGraph(result?.queryStatements)
+                  declared.current = result?.stateDeclarations ?? {}
+                }}
+                onStateUpdate={(state) => {
+                  // PRP-0299 (UDR-0279 D1): the $variables the user set (form fields are not part of it).
+                  const next: Record<string, unknown> = {}
+                  for (const [name, value] of Object.entries(state)) if (name.startsWith('$')) next[name] = value
+                  chosen.current = next
+                  setStateTick((n) => n + 1)
                 }}
               />
             </div>

@@ -145,6 +145,7 @@ export function VersionTreeDialog({
             (body.messages as Record<string, unknown>[]) ?? [],
             body.translations,
             body.context_excluded,
+            body.visual_states,
           ),
         })
       })

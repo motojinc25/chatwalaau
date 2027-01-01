@@ -43,7 +43,7 @@ import zipfile
 from app.core.config import settings
 from app.core.version import get_app_version
 from app.image_gen.names import IMAGE_RESULT_TOOL_NAMES
-from app.session import context_turns, versions
+from app.session import context_turns, versions, visual_states
 from app.session.storage import (
     create_session_json,
     ensure_session_defaults,
@@ -229,6 +229,10 @@ def import_bundle(zip_bytes: bytes) -> dict[str, Any]:
         if not context_turns.is_well_formed(session_data):
             session_data.pop(context_turns.KEY, None)
             context_warning = "The list of turns out of context was malformed; every turn of this chat is in context."
+        # Visual states sent with questions (PRP-0299, UDR-0279 D3): a malformed mapping is dropped silently (they are
+        # only shown on the questions).
+        if not visual_states.is_well_formed(session_data):
+            session_data.pop(visual_states.KEY, None)
 
         # Classify every upload BEFORE writing anything. Allowed media and the
         # recognized paint sidecar are carried; any other / oversized / malformed
@@ -445,6 +449,7 @@ def _build_imported_session(session_data: dict[str, Any], old_thread_id: str, ne
     data["image_count"] = _count_images(messages)
     versions.prune(data)
     context_turns.prune(data)
+    visual_states.prune(data)
     # Mark provenance so the chat is recognizably an import (non-breaking extra).
     data["source"] = "import"
     return data

@@ -115,12 +115,15 @@ export function convertMafMessages(
   mafMessages: Record<string, unknown>[],
   translations?: unknown,
   contextExcluded?: unknown,
+  visualStates?: unknown,
 ): ChatMessage[] {
   const result: ChatMessage[] = []
   // The questions whose turns are out of context, beside the messages (CTR-0014 v12, UDR-0263 D1).
   const outOfContext = new Set(
     Array.isArray(contextExcluded) ? contextExcluded.filter((id): id is string => typeof id === 'string') : [],
   )
+  // The visual states the questions were sent with, beside the messages (PRP-0299, UDR-0279 D3).
+  const statesById = (visualStates && typeof visualStates === 'object' ? visualStates : {}) as Record<string, unknown>
   // Beside the messages, keyed by message id (CTR-0295, UDR-0254 D1).
   const pagesById = (translations && typeof translations === 'object' ? translations : {}) as Record<string, unknown>
   for (const msg of mafMessages) {
@@ -188,6 +191,9 @@ export function convertMafMessages(
       ...(pages.length > 0 ? { translations: pages } : {}),
       ...(storedId ? {} : { localId: true }),
       ...(role === 'user' && storedId && outOfContext.has(storedId) ? { outOfContext: true } : {}),
+      ...(role === 'user' && storedId && typeof statesById[storedId] === 'string' && statesById[storedId]
+        ? { visualState: statesById[storedId] as string }
+        : {}),
       ...(reasoningBlocks.length > 0 ? { reasoningBlocks } : {}),
       ...(images.length > 0 ? { images } : {}),
       ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -292,7 +298,12 @@ export async function fetchSessionMessages(threadId: string, signal?: AbortSigna
         const harnessProject = typeof data.harness_project === 'string' ? data.harness_project : null
         return {
           status: 'ok',
-          messages: convertMafMessages(data.messages ?? [], data.translations, data.context_excluded),
+          messages: convertMafMessages(
+            data.messages ?? [],
+            data.translations,
+            data.context_excluded,
+            data.visual_states,
+          ),
           versionPoints: parseVersionPoints(data.version_points),
           folderId,
           harnessProject,
