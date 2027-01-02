@@ -31,7 +31,7 @@ import {
   useOpenUIInteractive,
 } from './interaction'
 import { openuiLibrary } from './library'
-import { EMPTY_GRAPH, type QueryGraph, queryGraph, statementOf, upstreamOf } from './queryGraph'
+import { EMPTY_GRAPH, type QueryGraph, queryGraph, statementsOf, upstreamOf } from './queryGraph'
 import { dropVisualState, formatVisualState, setVisualState } from './visualState'
 
 interface BoundaryProps {
@@ -66,13 +66,18 @@ type ToolResult = { structuredContent?: unknown; content: { type: 'text'; text: 
 type PendingCall = {
   name: string
   args: Record<string, unknown>
-  statement: string | null
+  /** The Query statements the call may come from (several when they use the same tool, UDR-0278 D2). */
+  statements: string[]
   settle: (result: ToolResult) => void
 }
 
-/** How a Query is named in the visual state: its statement and tool, or the tool alone (PRP-0299). */
-function queryLabel(call: { name: string; statement: string | null }): string {
-  return call.statement ? `${call.statement} (${call.name})` : call.name
+/**
+ * How a Query is named in the visual state (PRP-0299): its statement and tool; the tool and its arguments when several
+ * statements use the tool (v0.252.1); the tool alone when the program does not name it.
+ */
+function queryLabel(call: { name: string; args: Record<string, unknown>; statements: string[] }): string {
+  if (call.statements.length === 1) return `${call.statements[0]} (${call.name})`
+  return call.statements.length ? `${call.name} ${JSON.stringify(call.args)}` : call.name
 }
 
 function asToolResult(data: unknown): ToolResult {
@@ -121,19 +126,29 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
     if (!interactive || !query) return null
 
     const record = (call: Omit<PendingCall, 'settle'>, data: unknown) => {
-      live.current.set(queryLabel(call), data)
+      const label = queryLabel(call)
+      live.current.delete(label)
+      live.current.set(label, data)
+      // v0.252.1: results of a tool that several statements use are named by their arguments; keep only the latest one
+      // per statement, so a changed city replaces the last one instead of piling up.
+      if (call.statements.length > 1) {
+        const prefix = `${call.name} {`
+        const same = [...live.current.keys()].filter((k) => k.startsWith(prefix))
+        for (const old of same.slice(0, Math.max(0, same.length - call.statements.length))) live.current.delete(old)
+      }
       setStateTick((n) => n + 1)
     }
 
     // PRP-0298 (UDR-0278 D1): while a Query this one reads is in flight or failed, the library hands this one the
     // upstream's PREVIOUS result (for example the last city's coordinates). Such a call waits instead of fetching
-    // data for the wrong input.
-    const waitsForUpstream = (statement: string | null) => {
-      if (!statement) return false
-      const upstream = upstreamOf(graph.current, statement)
+    // data for the wrong input. A call that may come from several statements (the same tool, UDR-0278 D2) waits for
+    // the upstreams of all of them.
+    const waitsForUpstream = (statements: string[]) => {
+      if (!statements.length) return false
+      const upstream = upstreamOf(graph.current, statements)
       if (upstream.size === 0) return false
       for (const id of inflight.current.keys()) if (upstream.has(id)) return true
-      for (const call of held.current.values()) if (call.statement && upstream.has(call.statement)) return true
+      for (const call of held.current.values()) if (call.statements.some((id) => upstream.has(id))) return true
       return false
     }
 
@@ -146,7 +161,7 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
       setTimeout(() => {
         releasing = false
         for (const [key, call] of [...deferred.current]) {
-          if (waitsForUpstream(call.statement)) continue
+          if (waitsForUpstream(call.statements)) continue
           deferred.current.delete(key)
           void answer(key, call).then(call.settle)
         }
@@ -154,8 +169,8 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
     }
 
     const fetchNow = async (key: string, call: Omit<PendingCall, 'settle'>): Promise<ToolResult> => {
-      const { statement } = call
-      if (statement) inflight.current.set(statement, (inflight.current.get(statement) ?? 0) + 1)
+      const { statements } = call
+      for (const id of statements) inflight.current.set(id, (inflight.current.get(id) ?? 0) + 1)
       try {
         const data = await query(call.name, call.args)
         fetched.current.set(key, { at: Date.now(), data })
@@ -172,10 +187,10 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
           setHeldCount(held.current.size)
         })
       } finally {
-        if (statement) {
-          const left = (inflight.current.get(statement) ?? 1) - 1
-          if (left > 0) inflight.current.set(statement, left)
-          else inflight.current.delete(statement)
+        for (const id of statements) {
+          const left = (inflight.current.get(id) ?? 1) - 1
+          if (left > 0) inflight.current.set(id, left)
+          else inflight.current.delete(id)
         }
       }
     }
@@ -201,17 +216,21 @@ export default function OpenUIBlock({ source, language }: { source: string; lang
         return new Promise<ToolResult>(() => {})
       }
       const key = `${name}\u0000${JSON.stringify(args)}`
-      const statement = statementOf(graph.current, name)
-      if (statement) {
-        // A new call of a statement replaces its waiting one (the library no longer wants that result).
-        for (const [k, call] of [...deferred.current]) if (call.statement === statement) deferred.current.delete(k)
-        if (waitsForUpstream(statement)) {
-          return new Promise<ToolResult>((settle) => {
-            deferred.current.set(key, { name, args, statement, settle })
-          })
+      const statements = statementsOf(graph.current, name, args, { ...declared.current, ...chosen.current })
+      // A new call of a statement replaces its waiting one (the library no longer wants that result). Only when both
+      // are tied to that one statement: a waiting call of another statement of the same tool must still be sent.
+      if (statements.length === 1) {
+        const [only] = statements
+        for (const [k, call] of [...deferred.current]) {
+          if (call.statements.length === 1 && call.statements[0] === only) deferred.current.delete(k)
         }
       }
-      return answer(key, { name, args, statement })
+      if (waitsForUpstream(statements)) {
+        return new Promise<ToolResult>((settle) => {
+          deferred.current.set(key, { name, args, statements, settle })
+        })
+      }
+      return answer(key, { name, args, statements })
     }
 
     const retry = async () => {
